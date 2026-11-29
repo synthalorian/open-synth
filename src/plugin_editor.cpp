@@ -2468,13 +2468,20 @@ void PhraseSamplerPanel::loadFile()
         int numChannels = reader->numChannels;
         double sampleRate = reader->sampleRate;
 
-        auto& buf = processor_.phraseSample.buffer;
-        buf.setSize(numChannels, numSamples);
-        reader->read(&buf, 0, numSamples, 0, true, true);
+        // Decode into a new buffer, then swap it in under the lock. Resizing the
+        // live buffer while the audio thread plays it reads freed memory.
+        juce::AudioBuffer<float> incoming(numChannels, numSamples);
+        reader->read(&incoming, 0, numSamples, 0, true, true);
         delete reader;
 
-        processor_.phraseSample.sampleRate = sampleRate;
-        processor_.phraseSample.stop();
+        {
+            const juce::SpinLock::ScopedLockType phraseLock(processor_.phraseSample.lock);
+            std::swap(processor_.phraseSample.buffer, incoming);
+            processor_.phraseSample.sampleRate = sampleRate;
+            processor_.phraseSample.stop();
+        }
+
+        auto& buf = processor_.phraseSample.buffer;
 
         currentFile_ = file;
         fileLabel_.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
