@@ -117,6 +117,15 @@ jobs:
             ./build/Release/fx_tests.exe
           fi
 
+      - name: Run MFX coverage tests
+        shell: bash
+        run: |
+          if [ -x ./build/mfx_coverage_test ]; then
+            ./build/mfx_coverage_test
+          else
+            ./build/Release/mfx_coverage_test.exe
+          fi
+
       - name: Run DSP regression tests
         shell: bash
         run: |
