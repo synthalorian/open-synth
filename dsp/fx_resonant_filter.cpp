@@ -16,9 +16,9 @@ void ResonantFilterProcessor::reset() {
 void ResonantFilterProcessor::updateCoeffs(float fc, float q, double sr, float& f, float& q1) {
     // Chamberlin SVF coefficients
     float normFc = std::clamp(fc / static_cast<float>(sr), 0.0f, 0.49f);
-    f = 2.0f * std::sin(3.14159265f * normFc);
     // q is damping: 1.0 = no resonance, 0.0 = max resonance
     q1 = std::clamp(q, 0.001f, 1.0f);
+    f = std::min(2.0f * std::sin(3.14159265f * normFc), 2.0f - q1);
 }
 
 float ResonantFilterProcessor::processSVF(float in, float& low, float& band, float& high, float f, float q1) {
