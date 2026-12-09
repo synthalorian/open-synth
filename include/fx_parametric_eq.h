@@ -42,22 +42,26 @@ private:
     struct Biquad {
         float a0 = 1.0f, a1 = 0.0f, a2 = 0.0f;
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
-        float z1L = 0.0f, z2L = 0.0f;
-        float z1R = 0.0f, z2R = 0.0f;
+        float x1L = 0.0f, x2L = 0.0f, y1L = 0.0f, y2L = 0.0f;
+        float x1R = 0.0f, x2R = 0.0f, y1R = 0.0f, y2R = 0.0f;
 
-        void reset() { z1L = z2L = z1R = z2R = 0.0f; }
+        void reset() { x1L = x2L = y1L = y2L = x1R = x2R = y1R = y2R = 0.0f; }
 
         float processL(float in) {
-            float out = b0 * in + b1 * z1L + b2 * z2L - a1 * z1L - a2 * z2L;
-            z2L = z1L;
-            z1L = out;
+            float out = b0 * in + b1 * x1L + b2 * x2L - a1 * y1L - a2 * y2L;
+            x2L = x1L;
+            x1L = in;
+            y2L = y1L;
+            y1L = out;
             return out;
         }
 
         float processR(float in) {
-            float out = b0 * in + b1 * z1R + b2 * z2R - a1 * z1R - a2 * z2R;
-            z2R = z1R;
-            z1R = out;
+            float out = b0 * in + b1 * x1R + b2 * x2R - a1 * y1R - a2 * y2R;
+            x2R = x1R;
+            x1R = in;
+            y2R = y1R;
+            y1R = out;
             return out;
         }
     };
