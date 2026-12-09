@@ -809,6 +809,115 @@ void testNormalizedParametersAndEngineState() {
     }
 }
 
+bool intentionalCrossfeed(int type) {
+    switch (static_cast<FxType>(type)) {
+    case FxType::Reverb:
+    case FxType::Rotary:
+    case FxType::PingPongDelay:
+    case FxType::SpringReverb:
+    case FxType::GatedReverb:
+    case FxType::StereoWidener:
+    case FxType::UniVibe:
+    case FxType::ChorusEnsemble:
+    case FxType::DimensionD:
+    case FxType::RoomReverb:
+    case FxType::HallReverb:
+    case FxType::PlateReverb:
+    case FxType::ShimmerReverb:
+    case FxType::NonLinearReverb:
+    case FxType::Detune:
+    case FxType::StereoImager:
+    case FxType::GrainDelay:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void testLeftOnlyStereoImages() {
+    for (int type = 1; type < NUM_FX_TYPES; ++type) {
+        mfx_test::runCase(effectCaseName(type, "left-only image").c_str(), [type] {
+            auto processor = createProcessor(type);
+            MFX_CHECK(processor != nullptr);
+            if (!processor) return;
+            setDescriptorDefaults(*processor, type);
+            if (type == 52) processor->setParam(2, 0.0f);
+            if (type == 53) {
+                processor->setParam(0, 0.0f);
+                processor->setParam(1, 0.0f);
+            }
+            if (type == 54) processor->setParam(1, 0.0f);
+            auto input = mfx_test::sine(4096, 48000.0, 440.0, 0.75f);
+            for (auto& sample : input) sample.right = 0.0f;
+            const auto output = render(*processor, input, 48000.0, 48000);
+            checkSignalStats(analyze(output, input.size()));
+            if (!intentionalCrossfeed(type)) {
+                float rightPeak = 0.0f;
+                for (const auto& sample : output) rightPeak = std::max(rightPeak, std::abs(sample.right));
+                MFX_CHECK(rightPeak < 1.0e-8f);
+                if (rightPeak >= 1.0e-8f) std::fprintf(stderr, "    unexpected right-channel peak=%g\n", rightPeak);
+            }
+        });
+    }
+}
+
+std::vector<mfx_test::Stereo> renderParameterStep(int type, int parameter, float target,
+                                                   bool change, size_t& changeIndex) {
+    auto processor = createProcessor(type);
+    if (!processor) return {};
+    setDescriptorDefaults(*processor, type);
+    processor->setSampleRate(48000.0);
+    const auto input = mfx_test::sine(1536, 48000.0, 440.0, 0.75f);
+    changeIndex = 1024;
+    std::srand(0x4d46);
+    std::vector<mfx_test::Stereo> output;
+    output.reserve(input.size());
+    for (size_t index = 0; index < input.size(); ++index) {
+        if (change && index == changeIndex) processor->setParam(parameter, target);
+        auto sample = input[index];
+        processor->process(sample.left, sample.right, 48000.0);
+        output.push_back(sample);
+    }
+    return output;
+}
+
+void testParameterSteps() {
+    for (int type = 1; type < NUM_FX_TYPES; ++type) {
+        mfx_test::runCase(effectCaseName(type, "parameter steps").c_str(), [type] {
+            const auto descriptor = FxProcessor::getDescriptor(type);
+            for (int parameter = 0; parameter < descriptor.numParams; ++parameter) {
+                const auto& range = descriptor.params[parameter];
+                const float span = range.maxValue - range.minValue;
+                const float target = range.defaultValue + (range.defaultValue <= (range.minValue + range.maxValue) * 0.5f ? 0.1f : -0.1f) * span;
+                size_t changeIndex = 0;
+                size_t baselineChangeIndex = 0;
+                const auto changed = renderParameterStep(type, parameter, target, true, changeIndex);
+                const auto baseline = renderParameterStep(type, parameter, target, false, baselineChangeIndex);
+                MFX_CHECK(changed.size() == baseline.size() && changeIndex == baselineChangeIndex);
+                if (changed.empty() || baseline.size() != changed.size()) return;
+                const size_t begin = changeIndex > 0 ? changeIndex - 1 : 0;
+                const size_t end = std::min(changed.size(), changeIndex + 64);
+                float changedStep = 0.0f;
+                float baselineStep = 0.0f;
+                for (size_t index = begin + 1; index < end; ++index) {
+                    changedStep = std::max({changedStep,
+                        std::abs(changed[index].left - changed[index - 1].left),
+                        std::abs(changed[index].right - changed[index - 1].right)});
+                    baselineStep = std::max({baselineStep,
+                        std::abs(baseline[index].left - baseline[index - 1].left),
+                        std::abs(baseline[index].right - baseline[index - 1].right)});
+                }
+                const float bound = std::max(0.5f, baselineStep * 8.0f + 0.1f);
+                MFX_CHECK(std::isfinite(changedStep) && changedStep <= bound);
+                if (!(std::isfinite(changedStep) && changedStep <= bound)) {
+                    std::fprintf(stderr, "    parameter %d (%s): step=%g baseline=%g bound=%g target=%g\n",
+                                 parameter, range.name, changedStep, baselineStep, bound, target);
+                }
+            }
+        });
+    }
+}
+
 } // namespace
 
 int main() {
@@ -826,6 +935,8 @@ int main() {
     testZeroMix();
     testMonoSymmetry();
     testLinearUnityUtilities();
+    testLeftOnlyStereoImages();
+    testParameterSteps();
     testEmptyDisabledAndBypassedSlots();
     testSeriesOrdering();
     testParallelMfxRouting();
