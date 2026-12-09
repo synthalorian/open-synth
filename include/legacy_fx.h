@@ -224,4 +224,25 @@ private:
     void updateDelayBufferSize(double sampleRate);
 };
 
+class LegacyEffectProcessor : public FxProcessor {
+public:
+    explicit LegacyEffectProcessor(FxType type);
+
+    void setSampleRate(double sampleRate) override { legacy_.setSampleRate(sampleRate); }
+    void process(float& left, float& right, double sampleRate) override {
+        legacy_.process(left, right, sampleRate);
+    }
+    void reset() override { legacy_.reset(); }
+    void setParam(int index, float value) override;
+    float getParam(int index) const override;
+    int paramCount() const override;
+    const char* paramName(int index) const override;
+
+private:
+    void applyParam(int index);
+
+    LegacyFxProcessor legacy_;
+    std::array<float, MAX_FX_PARAMS> values_{};
+};
+
 } // namespace opensynth

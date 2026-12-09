@@ -354,4 +354,85 @@ void LegacyFxProcessor::processCompressor(float& left, float& right) {
     right *= compressorEnvelope_ * (1.0f + compressorMakeupGain_);
 }
 
+LegacyEffectProcessor::LegacyEffectProcessor(FxType type)
+    : FxProcessor(type) {
+    legacy_.setChorusEnabled(type == FxType::Chorus);
+    legacy_.setDelayEnabled(type == FxType::Delay);
+    legacy_.setReverbEnabled(type == FxType::Reverb);
+    legacy_.setPhaserEnabled(type == FxType::Phaser);
+    legacy_.setFlangerEnabled(type == FxType::Flanger);
+    legacy_.setCompressorEnabled(type == FxType::Compressor);
+    legacy_.setDriveEnabled(type == FxType::Drive);
+    const auto descriptor = getDescriptor(static_cast<int>(type));
+    for (int index = 0; index < descriptor.numParams; ++index) {
+        values_[static_cast<size_t>(index)] = descriptor.params[index].defaultValue;
+        applyParam(index);
+    }
+}
+
+int LegacyEffectProcessor::paramCount() const {
+    return getDescriptor(static_cast<int>(type_)).numParams;
+}
+
+const char* LegacyEffectProcessor::paramName(int index) const {
+    const auto descriptor = getDescriptor(static_cast<int>(type_));
+    return index >= 0 && index < descriptor.numParams ? descriptor.params[index].name : "";
+}
+
+float LegacyEffectProcessor::getParam(int index) const {
+    return index >= 0 && index < paramCount() ? values_[static_cast<size_t>(index)] : 0.0f;
+}
+
+void LegacyEffectProcessor::setParam(int index, float value) {
+    if (index < 0 || index >= paramCount()) return;
+    const auto parameter = getDescriptor(static_cast<int>(type_)).params[index];
+    values_[static_cast<size_t>(index)] = std::clamp(value, parameter.minValue, parameter.maxValue);
+    applyParam(index);
+}
+
+void LegacyEffectProcessor::applyParam(int index) {
+    const float value = values_[static_cast<size_t>(index)];
+    switch (type_) {
+    case FxType::Chorus:
+        if (index == 0) legacy_.setChorusRate(value);
+        if (index == 1) legacy_.setChorusDepth(value);
+        if (index == 2) legacy_.setChorusMix(value);
+        break;
+    case FxType::Delay:
+        if (index == 0) legacy_.setDelayTime(value);
+        if (index == 1) legacy_.setDelayFeedback(value);
+        if (index == 2) legacy_.setDelayMix(value);
+        break;
+    case FxType::Reverb:
+        if (index == 0) legacy_.setReverbSize(value);
+        if (index == 1) legacy_.setReverbDamping(value);
+        if (index == 2) legacy_.setReverbMix(value);
+        break;
+    case FxType::Phaser:
+        if (index == 0) legacy_.setPhaserRate(value);
+        if (index == 1) legacy_.setPhaserDepth(value);
+        if (index == 2) legacy_.setPhaserFeedback(value);
+        if (index == 3) legacy_.setPhaserMix(value);
+        break;
+    case FxType::Flanger:
+        if (index == 0) legacy_.setFlangerRate(value);
+        if (index == 1) legacy_.setFlangerDepth(value);
+        if (index == 2) legacy_.setFlangerFeedback(value);
+        if (index == 3) legacy_.setFlangerMix(value);
+        break;
+    case FxType::Compressor:
+        if (index == 0) legacy_.setCompressorThreshold(std::pow(10.0f, value / 20.0f));
+        if (index == 1) legacy_.setCompressorRatio(value);
+        if (index == 2) legacy_.setCompressorAttack(value);
+        if (index == 3) legacy_.setCompressorRelease(value);
+        break;
+    case FxType::Drive:
+        if (index == 0) legacy_.setDriveAmount(value);
+        if (index == 1) legacy_.setDriveType(static_cast<int>(value));
+        break;
+    default:
+        break;
+    }
+}
+
 } // namespace opensynth

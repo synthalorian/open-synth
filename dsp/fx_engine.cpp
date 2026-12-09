@@ -18,29 +18,26 @@ FxTypeDescriptor FxProcessor::getDescriptor(int fxTypeId)
 
     case 1: // Chorus
         d.name = "Chorus";
-        d.numParams = 4;
+        d.numParams = 3;
         d.params[0] = {"Rate", 0.1f, 10.0f, 0.5f, "Hz"};
         d.params[1] = {"Depth", 0.0f, 1.0f, 0.5f, ""};
         d.params[2] = {"Mix", 0.0f, 1.0f, 0.3f, ""};
-        d.params[3] = {"Width", 0.0f, 1.0f, 0.5f, ""};
         break;
 
     case 2: // Delay
         d.name = "Delay";
-        d.numParams = 4;
+        d.numParams = 3;
         d.params[0] = {"Time", 10.0f, 2000.0f, 300.0f, "ms"};
         d.params[1] = {"Feedback", 0.0f, 0.95f, 0.3f, ""};
         d.params[2] = {"Mix", 0.0f, 1.0f, 0.3f, ""};
-        d.params[3] = {"Tone", 0.0f, 1.0f, 0.5f, ""};
         break;
 
     case 3: // Reverb
         d.name = "Reverb";
-        d.numParams = 4;
+        d.numParams = 3;
         d.params[0] = {"Size", 0.0f, 1.0f, 0.5f, ""};
         d.params[1] = {"Damping", 0.0f, 1.0f, 0.5f, ""};
         d.params[2] = {"Mix", 0.0f, 1.0f, 0.3f, ""};
-        d.params[3] = {"Width", 0.0f, 1.0f, 0.5f, ""};
         break;
 
     case 4: // Phaser
@@ -72,11 +69,9 @@ FxTypeDescriptor FxProcessor::getDescriptor(int fxTypeId)
 
     case 7: // Drive
         d.name = "Drive";
-        d.numParams = 4;
+        d.numParams = 2;
         d.params[0] = {"Amount", 0.0f, 1.0f, 0.5f, ""};
         d.params[1] = {"Type", 0.0f, 2.0f, 0.0f, ""};
-        d.params[2] = {"Tone", 0.0f, 1.0f, 0.5f, ""};
-        d.params[3] = {"Output", 0.0f, 1.0f, 0.8f, ""};
         break;
 
     case 8: // Equalizer

@@ -1059,6 +1059,13 @@ LegacyFxProcessor* SynthEngine::getLegacyFx() const {
 FxProcessor* SynthEngine::createFxProcessor(int fxTypeId) {
     FxProcessor* proc = nullptr;
     switch (fxTypeId) {
+    case 1:
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+    case 7:  proc = new LegacyEffectProcessor(static_cast<FxType>(fxTypeId)); break;
     case 8:  proc = new EqProcessor();       break; // Equalizer
     case 9:  proc = new LimiterProcessor();  break; // Limiter
     case 10: proc = new RotaryProcessor();   break; // Rotary speaker
