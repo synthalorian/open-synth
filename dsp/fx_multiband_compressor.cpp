@@ -41,13 +41,13 @@ void MultibandCompressorProcessor::updateCrossoverCoeffs() {
 
 static inline float processLp1(float input, float& state, float c) {
     // 1-pole lowpass: y += c * (x - y)  (pre-warped approx)
-    state += c * (input - state);
+    state = flushFxDenormal(state + c * (input - state));
     return state;
 }
 
 static inline float processHp1(float input, float& state, float c) {
     // 1-pole highpass: y = x - lp(x)
-    state += c * (input - state);
+    state = flushFxDenormal(state + c * (input - state));
     return input - state;
 }
 
@@ -86,9 +86,9 @@ float MultibandCompressorProcessor::compress(float sample, float& env, float thr
     float releaseCoeff = 0.95f;  // medium release
     float absSample = std::abs(sample);
     if (absSample > env) {
-        env = attackCoeff * env + (1.0f - attackCoeff) * absSample;
+        env = flushFxDenormal(attackCoeff * env + (1.0f - attackCoeff) * absSample);
     } else {
-        env = releaseCoeff * env + (1.0f - releaseCoeff) * absSample;
+        env = flushFxDenormal(releaseCoeff * env + (1.0f - releaseCoeff) * absSample);
     }
 
     float envDb = gainToDb(env);
@@ -124,8 +124,8 @@ void MultibandCompressorProcessor::process(float& left, float& right, double sam
     outL = std::tanh(outL);
     outR = std::tanh(outR);
 
-    left = applyMix(left, outL);
-    right = applyMix(right, outR);
+    left = flushFxDenormal(applyMix(left, outL));
+    right = flushFxDenormal(applyMix(right, outR));
 }
 
 void MultibandCompressorProcessor::setParam(int index, float value) {

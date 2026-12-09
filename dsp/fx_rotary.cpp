@@ -37,7 +37,7 @@ void RotaryProcessor::process(float& left, float& right, double sampleRate) {
     float input = (left + right) * 0.5f;
 
     // Horn path — write to delay line
-    hornDelay_[hornWritePos_] = input;
+    hornDelay_[hornWritePos_] = flushFxDenormal(input);
     uint32_t hornReadPos = (hornWritePos_ >= static_cast<uint32_t>(hornDelayOffset + 1))
         ? hornWritePos_ - static_cast<uint32_t>(hornDelayOffset + 1)
         : 2048 + hornWritePos_ - static_cast<uint32_t>(hornDelayOffset + 1);
@@ -45,13 +45,13 @@ void RotaryProcessor::process(float& left, float& right, double sampleRate) {
     float hornOut = hornDelay_[hornReadPos];
 
     // Apply horn tone (high-pass emphasis via LPF inversion)
-    hornLpf_ += (hornOut - hornLpf_) * 0.3f;
+    hornLpf_ = flushFxDenormal(hornLpf_ + (hornOut - hornLpf_) * 0.3f);
     float hornHi = hornOut - hornLpf_ * (1.0f - hornTone);
     hornOut = hornOut * (1.0f - hornTone) + hornHi * hornTone;
     hornWritePos_ = (hornWritePos_ + 1) % 2048;
 
     // Drum path — write to delay line
-    drumDelay_[drumWritePos_] = input;
+    drumDelay_[drumWritePos_] = flushFxDenormal(input);
     uint32_t drumReadPos = (drumWritePos_ >= static_cast<uint32_t>(drumDelayOffset + 1))
         ? drumWritePos_ - static_cast<uint32_t>(drumDelayOffset + 1)
         : 4096 + drumWritePos_ - static_cast<uint32_t>(drumDelayOffset + 1);
@@ -59,7 +59,7 @@ void RotaryProcessor::process(float& left, float& right, double sampleRate) {
     float drumOut = drumDelay_[drumReadPos];
 
     // Apply drum tone (low-pass)
-    drumLpf_ += (drumOut - drumLpf_) * drumTone * 0.5f;
+    drumLpf_ = flushFxDenormal(drumLpf_ + (drumOut - drumLpf_) * drumTone * 0.5f);
     drumOut = drumLpf_;
     drumWritePos_ = (drumWritePos_ + 1) % 4096;
 
@@ -69,8 +69,8 @@ void RotaryProcessor::process(float& left, float& right, double sampleRate) {
     right = (drumOut * 0.7f + input * 0.3f) * tremoloMod;
 
     // Apply wet/dry mix
-    left = applyMix(dryLeft, left);
-    right = applyMix(dryRight, right);
+    left = flushFxDenormal(applyMix(dryLeft, left));
+    right = flushFxDenormal(applyMix(dryRight, right));
 }
 
 void RotaryProcessor::reset() {

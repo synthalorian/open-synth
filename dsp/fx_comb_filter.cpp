@@ -45,20 +45,20 @@ void CombFilterProcessor::process(float& left, float& right, double sampleRate) 
     float dampingFc = 500.0f + damping_ * 19500.0f; // 500 Hz .. 20 kHz
     float dampCoeff = 1.0f - std::exp(-6.2831853f * dampingFc / static_cast<float>(sampleRate_));
     if (dampCoeff > 0.999f) dampCoeff = 0.999f;
-    dampL_ += dampCoeff * (fbL - dampL_);
-    dampR_ += dampCoeff * (fbR - dampR_);
+    dampL_ = flushFxDenormal(dampL_ + dampCoeff * (fbL - dampL_));
+    dampR_ = flushFxDenormal(dampR_ + dampCoeff * (fbR - dampR_));
 
     float fbGain = std::clamp(feedback_, 0.0f, 0.99f);
     float wetL = inL + dampL_ * fbGain;
     float wetR = inR + dampR_ * fbGain;
 
     // Write to delay line
-    delayL_[writeIdx_] = wetL;
-    delayR_[writeIdx_] = wetR;
+    delayL_[writeIdx_] = flushFxDenormal(wetL);
+    delayR_[writeIdx_] = flushFxDenormal(wetR);
     writeIdx_ = (writeIdx_ + 1) % delayL_.size();
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void CombFilterProcessor::setParam(int index, float value) {

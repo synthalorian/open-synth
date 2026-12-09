@@ -23,8 +23,8 @@ void WahWahProcessor::process(float& left, float& right, double sampleRate) {
     float outL = processBandpass(inL, bandL_, lowL_, highL_, f, q);
     float outR = processBandpass(inR, bandR_, lowR_, highR_, f, q);
 
-    left = applyMix(inL, outL);
-    right = applyMix(inR, outR);
+    left = flushFxDenormal(applyMix(inL, outL));
+    right = flushFxDenormal(applyMix(inR, outR));
 }
 
 void WahWahProcessor::updateCoefficients(double& f, double& q) {
@@ -47,9 +47,9 @@ float WahWahProcessor::processBandpass(float input, float& band, float& low, flo
     // band = f * high + band
     // peak = low - high (or band for bandpass)
 
-    low += static_cast<float>(f * band);
-    high = input - low - static_cast<float>(q * band);
-    band += static_cast<float>(f * high);
+    low = flushFxDenormal(low + static_cast<float>(f * band));
+    high = flushFxDenormal(input - low - static_cast<float>(q * band));
+    band = flushFxDenormal(band + static_cast<float>(f * high));
 
     // Return bandpass output (band)
     return band;

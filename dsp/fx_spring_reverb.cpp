@@ -30,9 +30,9 @@ void SpringReverbProcessor::process(float& left, float& right, double sampleRate
 
         // Damping LPF
         float lpfCoeff = 0.1f + damping_ * 0.8f;
-        combLpf_[i] += lpfCoeff * (out - combLpf_[i]);
+        combLpf_[i] = flushFxDenormal(combLpf_[i] + lpfCoeff * (out - combLpf_[i]));
 
-        combs_[i][combPos_[i]] = in + combLpf_[i] * decay_;
+        combs_[i][combPos_[i]] = flushFxDenormal(in + combLpf_[i] * decay_);
         combSum += out;
 
         combPos_[i] = (combPos_[i] + 1) % MAX_COMB;
@@ -49,7 +49,7 @@ void SpringReverbProcessor::process(float& left, float& right, double sampleRate
         float inAp = wet;
         float outAp = allpasses_[i][rp];
         wet = outAp - 0.5f * inAp;
-        allpasses_[i][apPos_[i]] = inAp + 0.5f * outAp;
+        allpasses_[i][apPos_[i]] = flushFxDenormal(inAp + 0.5f * outAp);
 
         apPos_[i] = (apPos_[i] + 1) % 2048;
     }
@@ -58,8 +58,8 @@ void SpringReverbProcessor::process(float& left, float& right, double sampleRate
     float brightGain = 1.0f + brightness_ * 2.0f;
     wet *= brightGain;
 
-    left = applyMix(inL, wet);
-    right = applyMix(inR, wet);
+    left = flushFxDenormal(applyMix(inL, wet));
+    right = flushFxDenormal(applyMix(inR, wet));
 }
 
 int SpringReverbProcessor::combDelay(int index) const {

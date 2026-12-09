@@ -26,8 +26,8 @@ void TelephoneSimulatorProcessor::process(float& left, float& right, double samp
     float wetL = distort(bpL);
     float wetR = distort(bpR);
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 float TelephoneSimulatorProcessor::bandpassSVF(float input, float& z1, float& z2, float freq, float q, double sr) {
@@ -41,8 +41,8 @@ float TelephoneSimulatorProcessor::bandpassSVF(float input, float& z1, float& z2
     band += f * high;
     low += f * band;
 
-    z1 = band;
-    z2 = low;
+    z1 = flushFxDenormal(band);
+    z2 = flushFxDenormal(low);
 
     return band;
 }

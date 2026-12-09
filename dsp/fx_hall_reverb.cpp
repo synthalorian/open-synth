@@ -48,8 +48,8 @@ void HallReverbProcessor::process(float& left, float& right, double sampleRate) 
         int rpL = combPosL_[i] - d;
         if (rpL < 0) rpL += MAX_COMB;
         float outL = combsL_[i][rpL];
-        combLpfL_[i] += lpfCoeff * (outL - combLpfL_[i]);
-        combsL_[i][combPosL_[i]] = inMono + combLpfL_[i] * decay;
+        combLpfL_[i] = flushFxDenormal(combLpfL_[i] + lpfCoeff * (outL - combLpfL_[i]));
+        combsL_[i][combPosL_[i]] = flushFxDenormal(inMono + combLpfL_[i] * decay);
         combSumL += outL;
         combPosL_[i] = (combPosL_[i] + 1) % MAX_COMB;
 
@@ -58,8 +58,8 @@ void HallReverbProcessor::process(float& left, float& right, double sampleRate) 
         int rpR = combPosR_[i] - dR;
         if (rpR < 0) rpR += MAX_COMB;
         float outR = combsR_[i][rpR];
-        combLpfR_[i] += lpfCoeff * (outR - combLpfR_[i]);
-        combsR_[i][combPosR_[i]] = inMono + combLpfR_[i] * decay;
+        combLpfR_[i] = flushFxDenormal(combLpfR_[i] + lpfCoeff * (outR - combLpfR_[i]));
+        combsR_[i][combPosR_[i]] = flushFxDenormal(inMono + combLpfR_[i] * decay);
         combSumR += outR;
         combPosR_[i] = (combPosR_[i] + 1) % MAX_COMB;
     }
@@ -78,7 +78,7 @@ void HallReverbProcessor::process(float& left, float& right, double sampleRate) 
         float inApL = wetL;
         float outApL = allpassesL_[i][rpL];
         wetL = outApL - apCoeff * inApL;
-        allpassesL_[i][apPosL_[i]] = inApL + apCoeff * outApL;
+        allpassesL_[i][apPosL_[i]] = flushFxDenormal(inApL + apCoeff * outApL);
         apPosL_[i] = (apPosL_[i] + 1) % MAX_AP;
 
         int rpR = apPosR_[i] - d;
@@ -86,12 +86,12 @@ void HallReverbProcessor::process(float& left, float& right, double sampleRate) 
         float inApR = wetR;
         float outApR = allpassesR_[i][rpR];
         wetR = outApR - apCoeff * inApR;
-        allpassesR_[i][apPosR_[i]] = inApR + apCoeff * outApR;
+        allpassesR_[i][apPosR_[i]] = flushFxDenormal(inApR + apCoeff * outApR);
         apPosR_[i] = (apPosR_[i] + 1) % MAX_AP;
     }
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void HallReverbProcessor::reset() {

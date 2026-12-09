@@ -46,8 +46,8 @@ void ExciterProcessor::process(float& left, float& right, double sampleRate) {
     float wetL = bpOutL * amount_;
     float wetR = bpOutR * amount_;
 
-    left = applyMix(inL, inL + wetL);
-    right = applyMix(inR, inR + wetR);
+    left = flushFxDenormal(applyMix(inL, inL + wetL));
+    right = flushFxDenormal(applyMix(inR, inR + wetR));
 }
 
 void ExciterProcessor::updateFilters(double /*sr*/) {
@@ -57,16 +57,16 @@ void ExciterProcessor::updateFilters(double /*sr*/) {
 float ExciterProcessor::highpass(float in, float& state, float coeff) {
     // 1-pole highpass: y = x - state, state += coeff * y
     float out = in - state;
-    state += coeff * out;
+    state = flushFxDenormal(state + coeff * out);
     return out;
 }
 
 float ExciterProcessor::bandpass(float in, float& s1, float& s2, float coeff) {
     // Simple 2-pole bandpass approximation
     float low = s1 + coeff * (in - s1);
-    s1 = low;
+    s1 = flushFxDenormal(low);
     float band = s2 + coeff * (low - s2);
-    s2 = band;
+    s2 = flushFxDenormal(band);
     return band;
 }
 

@@ -33,8 +33,8 @@ void GraphicEQProcessor::process(float& left, float& right, double sampleRate) {
         outR = processBand(outR, bandsR_[i]);
     }
 
-    left = outL;
-    right = outR;
+    left = flushFxDenormal(outL);
+    right = flushFxDenormal(outR);
 }
 
 void GraphicEQProcessor::updateCoefficients(BandState& state, float freq, float gainDb, double sr) {
@@ -55,11 +55,11 @@ void GraphicEQProcessor::updateCoefficients(BandState& state, float freq, float 
 float GraphicEQProcessor::processBand(float input, BandState& state) {
     float output = state.b0 * input + state.b1 * state.x1 + state.b2 * state.x2
                    - state.a1 * state.y1 - state.a2 * state.y2;
-    state.x2 = state.x1;
-    state.x1 = input;
-    state.y2 = state.y1;
-    state.y1 = output;
-    return output;
+    state.x2 = flushFxDenormal(state.x1);
+    state.x1 = flushFxDenormal(input);
+    state.y2 = flushFxDenormal(state.y1);
+    state.y1 = flushFxDenormal(output);
+    return state.y1;
 }
 
 void GraphicEQProcessor::setParam(int index, float value) {

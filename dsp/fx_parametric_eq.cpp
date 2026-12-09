@@ -34,8 +34,8 @@ void ParametricEQProcessor::process(float& left, float& right, double sampleRate
     outR = peak_.processR(outR);
     outR = highShelf_.processR(outR);
 
-    left = applyMix(inL, outL);
-    right = applyMix(inR, outR);
+    left = flushFxDenormal(applyMix(inL, outL));
+    right = flushFxDenormal(applyMix(inR, outR));
 }
 
 void ParametricEQProcessor::updateCoeffs() {

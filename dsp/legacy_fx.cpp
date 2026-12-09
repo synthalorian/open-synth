@@ -290,20 +290,20 @@ void LegacyFxProcessor::processPhaser(float& left, float& right, double sampleRa
     // Left channel
     float inL = left + clamp(phaserState1L_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
     float outL = phaserState1L_ + coeff * inL;
-    phaserState1L_ = clamp(outL - coeff * phaserState1L_ * damp, -2.0f, 2.0f);
+    phaserState1L_ = flushFxDenormal(clamp(outL - coeff * phaserState1L_ * damp, -2.0f, 2.0f));
     inL = outL + clamp(phaserState2L_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
     outL = phaserState2L_ + coeff * inL;
-    phaserState2L_ = clamp(outL - coeff * phaserState2L_ * damp, -2.0f, 2.0f);
-    left = left * (1.0f - phaserMix_) + clamp(outL, -2.0f, 2.0f) * phaserMix_;
+    phaserState2L_ = flushFxDenormal(clamp(outL - coeff * phaserState2L_ * damp, -2.0f, 2.0f));
+    left = flushFxDenormal(left * (1.0f - phaserMix_) + clamp(outL, -2.0f, 2.0f) * phaserMix_);
 
     // Right channel
     float inR = right + clamp(phaserState1R_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
     float outR = phaserState1R_ + coeff * inR;
-    phaserState1R_ = clamp(outR - coeff * phaserState1R_ * damp, -2.0f, 2.0f);
+    phaserState1R_ = flushFxDenormal(clamp(outR - coeff * phaserState1R_ * damp, -2.0f, 2.0f));
     inR = outR + clamp(phaserState2R_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
     outR = phaserState2R_ + coeff * inR;
-    phaserState2R_ = clamp(outR - coeff * phaserState2R_ * damp, -2.0f, 2.0f);
-    right = right * (1.0f - phaserMix_) + clamp(outR, -2.0f, 2.0f) * phaserMix_;
+    phaserState2R_ = flushFxDenormal(clamp(outR - coeff * phaserState2R_ * damp, -2.0f, 2.0f));
+    right = flushFxDenormal(right * (1.0f - phaserMix_) + clamp(outR, -2.0f, 2.0f) * phaserMix_);
 }
 
 // ── Flanger (stereo delay lines) ──────────────────────────────────────────────
@@ -323,12 +323,12 @@ void LegacyFxProcessor::processFlanger(float& left, float& right, double sampleR
     float delayedL = clamp(flangerDelayL_[readPos], -2.0f, 2.0f);
     float delayedR = clamp(flangerDelayR_[readPos], -2.0f, 2.0f);
 
-    flangerDelayL_[flangerWritePos_] = clamp(left + delayedL * flangerFeedback_, -2.0f, 2.0f);
-    flangerDelayR_[flangerWritePos_] = clamp(right + delayedR * flangerFeedback_, -2.0f, 2.0f);
+    flangerDelayL_[flangerWritePos_] = flushFxDenormal(clamp(left + delayedL * flangerFeedback_, -2.0f, 2.0f));
+    flangerDelayR_[flangerWritePos_] = flushFxDenormal(clamp(right + delayedR * flangerFeedback_, -2.0f, 2.0f));
     flangerWritePos_ = (flangerWritePos_ + 1) % FLANGER_DELAY_SAMPLES;
 
-    left  = left  * (1.0f - flangerMix_) + delayedL * flangerMix_;
-    right = right * (1.0f - flangerMix_) + delayedR * flangerMix_;
+    left  = flushFxDenormal(left  * (1.0f - flangerMix_) + delayedL * flangerMix_);
+    right = flushFxDenormal(right * (1.0f - flangerMix_) + delayedR * flangerMix_);
 }
 
 // ── Compressor (stereo linked) ────────────────────────────────────────────────

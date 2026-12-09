@@ -21,8 +21,8 @@ void EqProcessor::process(float& left, float& right, double sampleRate) {
 
     // Apply output gain
     float gain = std::pow(10.0f, outputGain_ / 20.0f);
-    left *= gain;
-    right *= gain;
+    left = flushFxDenormal(left * gain);
+    right = flushFxDenormal(right * gain);
 }
 
 void EqProcessor::reset() {

@@ -33,8 +33,8 @@ void VinylSimulatorProcessor::process(float& left, float& right, double sampleRa
 
     float wetL = inL + (inL - warpSampleL_) * warpOffset;
     float wetR = inR + (inR - warpSampleR_) * warpOffset;
-    warpSampleL_ = inL;
-    warpSampleR_ = inR;
+    warpSampleL_ = flushFxDenormal(inL);
+    warpSampleR_ = flushFxDenormal(inR);
 
     // --- Dust crackle (random impulses) ---
     float dust = generateDust();
@@ -46,8 +46,8 @@ void VinylSimulatorProcessor::process(float& left, float& right, double sampleRa
     wetL += scratch * 0.4f;
     wetR += scratch * 0.4f;
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 float VinylSimulatorProcessor::generateDust() {
@@ -61,14 +61,14 @@ float VinylSimulatorProcessor::generateDust() {
         }
     }
     // Decay impulse
-    dustImpulse_ *= 0.95f;
+    dustImpulse_ = flushFxDenormal(dustImpulse_ * 0.95f);
     return dustImpulse_;
 }
 
 float VinylSimulatorProcessor::generateScratch() {
     if (scratchRemaining_ > 0) {
         scratchRemaining_--;
-        scratchValue_ *= 0.92f;
+        scratchValue_ = flushFxDenormal(scratchValue_ * 0.92f);
         return scratchValue_;
     }
     scratchTimer_ -= 1.0f;

@@ -27,8 +27,8 @@ void AmpSimulatorProcessor::process(float& left, float& right, double sampleRate
     outR = toneFilter(outR, trebleR_, 4000.0f, treble_ * 2.0f, sampleRate_);
     outR = toneFilter(outR, presenceR_, 8000.0f, presence_ * 2.0f, sampleRate_);
 
-    left = applyMix(inL, outL);
-    right = applyMix(inR, outR);
+    left = flushFxDenormal(applyMix(inL, outL));
+    right = flushFxDenormal(applyMix(inR, outR));
 }
 
 float AmpSimulatorProcessor::distort(float sample) {
@@ -47,7 +47,7 @@ float AmpSimulatorProcessor::toneFilter(float input, float& state, float freq, f
     float f = freq / sr;
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return input * (1.0f - gain * 0.5f) + state * gain;
 }
 

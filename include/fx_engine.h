@@ -1,10 +1,16 @@
 #pragma once
 #include <cstdint>
 #include <array>
+#include <cmath>
 #include <functional>
 #include "audio_buffer.h"
 
 namespace opensynth {
+
+inline float flushFxDenormal(float value) {
+    return value != 0.0f && (std::fabs(value) < 1.0e-30f || std::fpclassify(value) == FP_SUBNORMAL)
+        ? 0.0f : value;
+}
 
 /// Maximum number of MFX (multi-FX) slots — Juno-Di: 3 MFX + Reverb + Chorus
 static constexpr int MAX_MFX_SLOTS = 3;

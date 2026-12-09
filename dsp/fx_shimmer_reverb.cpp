@@ -36,8 +36,8 @@ float ShimmerReverbProcessor::pitchShift(float sampleL, float sampleR, float& ou
     float ratio = 1.0f + shift_;
     float delaySamples = 1000.0f + 500.0f * std::sin(pitchPhase_);
 
-    pitchLineL_[pitchWrite_] = sampleL;
-    pitchLineR_[pitchWrite_] = sampleR;
+    pitchLineL_[pitchWrite_] = flushFxDenormal(sampleL);
+    pitchLineR_[pitchWrite_] = flushFxDenormal(sampleR);
 
     float readPos = static_cast<float>(pitchWrite_) - delaySamples;
     while (readPos < 0.0f) readPos += MAX_PITCH_DELAY;
@@ -75,8 +75,8 @@ void ShimmerReverbProcessor::process(float& left, float& right, double sampleRat
         int rpL = combPosL_[i] - d;
         if (rpL < 0) rpL += MAX_COMB;
         float outL = combsL_[i][rpL];
-        combLpfL_[i] += lpfCoeff * (outL - combLpfL_[i]);
-        combsL_[i][combPosL_[i]] = inMono + combLpfL_[i] * decay;
+        combLpfL_[i] = flushFxDenormal(combLpfL_[i] + lpfCoeff * (outL - combLpfL_[i]));
+        combsL_[i][combPosL_[i]] = flushFxDenormal(inMono + combLpfL_[i] * decay);
         combSumL += outL;
         combPosL_[i] = (combPosL_[i] + 1) % MAX_COMB;
 
@@ -85,8 +85,8 @@ void ShimmerReverbProcessor::process(float& left, float& right, double sampleRat
         int rpR = combPosR_[i] - dR;
         if (rpR < 0) rpR += MAX_COMB;
         float outR = combsR_[i][rpR];
-        combLpfR_[i] += lpfCoeff * (outR - combLpfR_[i]);
-        combsR_[i][combPosR_[i]] = inMono + combLpfR_[i] * decay;
+        combLpfR_[i] = flushFxDenormal(combLpfR_[i] + lpfCoeff * (outR - combLpfR_[i]));
+        combsR_[i][combPosR_[i]] = flushFxDenormal(inMono + combLpfR_[i] * decay);
         combSumR += outR;
         combPosR_[i] = (combPosR_[i] + 1) % MAX_COMB;
     }
@@ -104,7 +104,7 @@ void ShimmerReverbProcessor::process(float& left, float& right, double sampleRat
         float inApL = wetL;
         float outApL = allpassesL_[i][rpL];
         wetL = outApL - 0.5f * inApL;
-        allpassesL_[i][apPosL_[i]] = inApL + 0.5f * outApL;
+        allpassesL_[i][apPosL_[i]] = flushFxDenormal(inApL + 0.5f * outApL);
         apPosL_[i] = (apPosL_[i] + 1) % MAX_AP;
 
         int rpR = apPosR_[i] - d;
@@ -112,7 +112,7 @@ void ShimmerReverbProcessor::process(float& left, float& right, double sampleRat
         float inApR = wetR;
         float outApR = allpassesR_[i][rpR];
         wetR = outApR - 0.5f * inApR;
-        allpassesR_[i][apPosR_[i]] = inApR + 0.5f * outApR;
+        allpassesR_[i][apPosR_[i]] = flushFxDenormal(inApR + 0.5f * outApR);
         apPosR_[i] = (apPosR_[i] + 1) % MAX_AP;
     }
 
@@ -124,8 +124,8 @@ void ShimmerReverbProcessor::process(float& left, float& right, double sampleRat
         wetR = wetR * 0.7f + shiftR * 0.5f;
     }
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void ShimmerReverbProcessor::reset() {

@@ -37,15 +37,15 @@ void RadioSimulatorProcessor::process(float& left, float& right, double sampleRa
     float wetL = distL + nL;
     float wetR = distR + nR;
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 float RadioSimulatorProcessor::highpass(float input, float& state, float freq, double sr) {
     float f = freq / static_cast<float>(sr);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return input - state;
 }
 
@@ -53,7 +53,7 @@ float RadioSimulatorProcessor::lowpass(float input, float& state, float freq, do
     float f = freq / static_cast<float>(sr);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return state;
 }
 
@@ -65,7 +65,7 @@ float RadioSimulatorProcessor::distort(float sample) {
 
 float RadioSimulatorProcessor::filteredNoise(float& state) {
     float white = (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
-    state += 0.15f * (white - state);
+    state = flushFxDenormal(state + 0.15f * (white - state));
     return state;
 }
 

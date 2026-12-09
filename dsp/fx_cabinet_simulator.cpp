@@ -44,15 +44,15 @@ void CabinetSimulatorProcessor::process(float& left, float& right, double sample
     wetL *= (1.0f + midBoost * 0.3f);
     wetR *= (1.0f + midBoost * 0.3f);
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 float CabinetSimulatorProcessor::lowpass(float input, float& state, float freq, double sr) {
     float f = freq / static_cast<float>(sr);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return state;
 }
 
@@ -60,7 +60,7 @@ float CabinetSimulatorProcessor::highpass(float input, float& state, float freq,
     float f = freq / static_cast<float>(sr);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return input - state;
 }
 
@@ -75,8 +75,8 @@ float CabinetSimulatorProcessor::notchSVF(float input, float& z1, float& z2, flo
     band += f * high;
     low += f * band;
 
-    z1 = band;
-    z2 = low;
+    z1 = flushFxDenormal(band);
+    z2 = flushFxDenormal(low);
 
     return low + high; // notch = low + high
 }

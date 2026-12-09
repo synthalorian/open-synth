@@ -23,16 +23,16 @@ void OctaverProcessor::process(float& left, float& right, double sampleRate) {
 
     if (posL == posL_) {
         // Same half-cycle: accumulate
-        hwL_ = std::min(hwL_ + std::abs(inL), 2.0f);
+        hwL_ = flushFxDenormal(std::min(hwL_ + std::abs(inL), 2.0f));
     } else {
         // Zero crossing: reset
-        hwL_ = std::min(std::abs(inL), 2.0f);
+        hwL_ = flushFxDenormal(std::min(std::abs(inL), 2.0f));
     }
 
     if (posR == posR_) {
-        hwR_ = std::min(hwR_ + std::abs(inR), 2.0f);
+        hwR_ = flushFxDenormal(std::min(hwR_ + std::abs(inR), 2.0f));
     } else {
-        hwR_ = std::min(std::abs(inR), 2.0f);
+        hwR_ = flushFxDenormal(std::min(std::abs(inR), 2.0f));
     }
 
     // Half-wave rectified output (only positive half)
@@ -48,8 +48,8 @@ void OctaverProcessor::process(float& left, float& right, double sampleRate) {
 
     // Smooth full-wave for cleaner octave-up
     float smooth = 0.3f + tracking_ * 0.6f;
-    fwL_ += smooth * (fwL - fwL_);
-    fwR_ += smooth * (fwR - fwR_);
+    fwL_ = flushFxDenormal(fwL_ + smooth * (fwL - fwL_));
+    fwR_ = flushFxDenormal(fwR_ + smooth * (fwR - fwR_));
 
     float octaveUpL = dcBlock(fwL_ * 2.0f - 1.0f, dcL_);
     float octaveUpR = dcBlock(fwR_ * 2.0f - 1.0f, dcR_);
@@ -80,11 +80,11 @@ void OctaverProcessor::process(float& left, float& right, double sampleRate) {
         wetR = (octaveDownR + octaveUpR) * 0.3f;
     }
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 
-    prevL_ = inL;
-    prevR_ = inR;
+    prevL_ = flushFxDenormal(inL);
+    prevR_ = flushFxDenormal(inR);
 }
 
 float OctaverProcessor::toneFilter(float input, float& state) {
@@ -93,14 +93,14 @@ float OctaverProcessor::toneFilter(float input, float& state) {
     float f = freq / static_cast<float>(sampleRate_);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return state;
 }
 
 float OctaverProcessor::dcBlock(float input, float& state) {
     // Simple DC blocking filter
     float out = input - state;
-    state = input * 0.995f;
+    state = flushFxDenormal(input * 0.995f);
     return out;
 }
 

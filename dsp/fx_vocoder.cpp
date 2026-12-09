@@ -91,11 +91,11 @@ void VocoderProcessor::updateFilters() {
 
 float VocoderProcessor::processFilter(float input, FilterState& s, float b0, float b1, float b2, float a1, float a2) {
     float out = b0 * input + b1 * s.x1 + b2 * s.x2 - a1 * s.y1 - a2 * s.y2;
-    s.x2 = s.x1;
-    s.x1 = input;
-    s.y2 = s.y1;
-    s.y1 = out;
-    return out;
+    s.x2 = flushFxDenormal(s.x1);
+    s.x1 = flushFxDenormal(input);
+    s.y2 = flushFxDenormal(s.y1);
+    s.y1 = flushFxDenormal(out);
+    return s.y1;
 }
 
 void VocoderProcessor::process(float& left, float& right, double sampleRate) {
@@ -119,15 +119,15 @@ void VocoderProcessor::process(float& left, float& right, double sampleRate) {
         float absModR = std::abs(modBandR);
 
         if (absModL > envL_[i]) {
-            envL_[i] = absModL;
+            envL_[i] = flushFxDenormal(absModL);
         } else {
-            envL_[i] = releaseCoeff * envL_[i] + (1.0f - releaseCoeff) * absModL;
+            envL_[i] = flushFxDenormal(releaseCoeff * envL_[i] + (1.0f - releaseCoeff) * absModL);
         }
 
         if (absModR > envR_[i]) {
-            envR_[i] = absModR;
+            envR_[i] = flushFxDenormal(absModR);
         } else {
-            envR_[i] = releaseCoeff * envR_[i] + (1.0f - releaseCoeff) * absModR;
+            envR_[i] = flushFxDenormal(releaseCoeff * envR_[i] + (1.0f - releaseCoeff) * absModR);
         }
 
         // Filter carrier
@@ -148,8 +148,8 @@ void VocoderProcessor::process(float& left, float& right, double sampleRate) {
     wetL = std::tanh(wetL);
     wetR = std::tanh(wetR);
 
-    left = applyMix(left, wetL);
-    right = applyMix(right, wetR);
+    left = flushFxDenormal(applyMix(left, wetL));
+    right = flushFxDenormal(applyMix(right, wetR));
 }
 
 void VocoderProcessor::setParam(int index, float value) {

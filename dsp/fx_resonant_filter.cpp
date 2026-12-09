@@ -23,9 +23,9 @@ void ResonantFilterProcessor::updateCoeffs(float fc, float q, double sr, float& 
 
 float ResonantFilterProcessor::processSVF(float in, float& low, float& band, float& high, float f, float q1) {
     // Chamberlin state-variable filter (lowpass output)
-    low = low + f * band;
-    high = in - low - q1 * band;
-    band = f * high + band;
+    low = flushFxDenormal(low + f * band);
+    high = flushFxDenormal(in - low - q1 * band);
+    band = flushFxDenormal(f * high + band);
     // Optional notch: low + high
     return low;
 }
@@ -38,7 +38,7 @@ float ResonantFilterProcessor::processEnv(float in, float& env, double sr) {
     float attackCoeff = 1.0f - std::exp(-1.0f / (attackTime * static_cast<float>(sr)));
     float releaseCoeff = 1.0f - std::exp(-1.0f / (releaseTime * static_cast<float>(sr)));
     float coeff = (target > env) ? attackCoeff : releaseCoeff;
-    env += coeff * (target - env);
+    env = flushFxDenormal(env + coeff * (target - env));
     return env;
 }
 
@@ -71,8 +71,8 @@ void ResonantFilterProcessor::process(float& left, float& right, double sampleRa
     float wetL = processSVF(inL, lowL_, bandL_, highL_, fL, q1L);
     float wetR = processSVF(inR, lowR_, bandR_, highR_, fR, q1R);
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void ResonantFilterProcessor::setParam(int index, float value) {

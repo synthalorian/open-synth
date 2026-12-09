@@ -14,9 +14,9 @@ DimensionDProcessor::DimensionDProcessor()
 
 float DimensionDProcessor::processAllpass(float input, float& inState, float& outState, float coeff) {
     float output = coeff * (input - outState) + inState;
-    inState = input;
-    outState = output;
-    return output;
+    inState = flushFxDenormal(input);
+    outState = flushFxDenormal(output);
+    return outState;
 }
 
 float DimensionDProcessor::readDelay(const std::array<float, MAX_DELAY>& line, int writeIdx, float delaySamples) {
@@ -59,24 +59,24 @@ void DimensionDProcessor::process(float& left, float& right, double sampleRate) 
 
     // Cross-feedback into delay lines
     float fbAmount = modeFeedback_[mode_];
-    delayLineL_[writeIdxL_] = apL + fbR_ * fbAmount;
-    delayLineR_[writeIdxR_] = apR + fbL_ * fbAmount;
+    delayLineL_[writeIdxL_] = flushFxDenormal(apL + fbR_ * fbAmount);
+    delayLineR_[writeIdxR_] = flushFxDenormal(apR + fbL_ * fbAmount);
 
     // Read modulated delays
     float wetL = readDelay(delayLineL_, writeIdxL_, delaySamplesL);
     float wetR = readDelay(delayLineR_, writeIdxR_, delaySamplesR);
 
     // Update feedback state
-    fbL_ = wetL;
-    fbR_ = wetR;
+    fbL_ = flushFxDenormal(wetL);
+    fbR_ = flushFxDenormal(wetR);
 
     // Advance write pointers
     writeIdxL_ = (writeIdxL_ + 1) % MAX_DELAY;
     writeIdxR_ = (writeIdxR_ + 1) % MAX_DELAY;
 
     // Mix: Dimension D is subtle spatial enhancement
-    left = applyMix(inL, inL + wetL * 0.5f);
-    right = applyMix(inR, inR + wetR * 0.5f);
+    left = flushFxDenormal(applyMix(inL, inL + wetL * 0.5f));
+    right = flushFxDenormal(applyMix(inR, inR + wetR * 0.5f));
 }
 
 void DimensionDProcessor::reset() {

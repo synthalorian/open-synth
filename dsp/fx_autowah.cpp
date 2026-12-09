@@ -25,8 +25,8 @@ void AutoWahProcessor::process(float& left, float& right, double sampleRate) {
     float wetL = processFilter(inL, lpL_, bpL_, cutoff_, q);
     float wetR = processFilter(inR, lpR_, bpR_, cutoff_, q);
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void AutoWahProcessor::updateEnvelope(float input) {
@@ -34,9 +34,9 @@ void AutoWahProcessor::updateEnvelope(float input) {
     float releaseCoeff = std::exp(-1.0f / (releaseMs_ * 0.001f * sampleRate_));
 
     if (input > envelope_) {
-        envelope_ = attackCoeff * envelope_ + (1.0f - attackCoeff) * input;
+        envelope_ = flushFxDenormal(attackCoeff * envelope_ + (1.0f - attackCoeff) * input);
     } else {
-        envelope_ = releaseCoeff * envelope_ + (1.0f - releaseCoeff) * input;
+        envelope_ = flushFxDenormal(releaseCoeff * envelope_ + (1.0f - releaseCoeff) * input);
     }
 }
 
@@ -44,8 +44,8 @@ float AutoWahProcessor::processFilter(float input, float& lp, float& bp, float c
     float f = 2.0f * std::sin(3.14159265f * cutoff / sampleRate_);
     if (f > 1.0f) f = 1.0f;
 
-    lp = lp + f * bp;
-    bp = bp + f * (input - lp - bp * (1.0f / q));
+    lp = flushFxDenormal(lp + f * bp);
+    bp = flushFxDenormal(bp + f * (input - lp - bp * (1.0f / q)));
 
     return lp;
 }

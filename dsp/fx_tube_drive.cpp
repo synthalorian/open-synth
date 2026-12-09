@@ -26,8 +26,8 @@ void TubeDriveProcessor::process(float& left, float& right, double sampleRate) {
     outL *= output_;
     outR *= output_;
 
-    left = applyMix(inL, outL);
-    right = applyMix(inR, outR);
+    left = flushFxDenormal(applyMix(inL, outL));
+    right = flushFxDenormal(applyMix(inR, outR));
 }
 
 float TubeDriveProcessor::distort(float sample) {
@@ -55,7 +55,7 @@ float TubeDriveProcessor::toneFilter(float input, float& state) {
     float f = static_cast<float>(freq / sampleRate_);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return state;
 }
 

@@ -40,16 +40,16 @@ private:
 
         float processL(float x) {
             float y = a0 * x + a1 * x1L + a2 * x2L - b1 * y1L - b2 * y2L;
-            x2L = x1L; x1L = x;
-            y2L = y1L; y1L = y;
-            return y;
+            x2L = flushFxDenormal(x1L); x1L = flushFxDenormal(x);
+            y2L = flushFxDenormal(y1L); y1L = flushFxDenormal(y);
+            return y1L;
         }
 
         float processR(float x) {
             float y = a0 * x + a1 * x1R + a2 * x2R - b1 * y1R - b2 * y2R;
-            x2R = x1R; x1R = x;
-            y2R = y1R; y1R = y;
-            return y;
+            x2R = flushFxDenormal(x1R); x1R = flushFxDenormal(x);
+            y2R = flushFxDenormal(y1R); y1R = flushFxDenormal(y);
+            return y1R;
         }
 
         void reset() {
