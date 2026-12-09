@@ -339,9 +339,14 @@ void LegacyFxProcessor::processCompressor(float& left, float& right) {
     float inputLevel = std::max(std::abs(left), std::abs(right));
     float gainReduction = 1.0f;
     if (inputLevel > compressorThreshold_) {
-        float overThreshold = (inputLevel - compressorThreshold_) / (1.0f - compressorThreshold_);
-        float targetGain = 1.0f - overThreshold * (1.0f - 1.0f / compressorRatio_);
-        gainReduction = targetGain / (inputLevel + 0.0001f);
+        if (compressorThreshold_ >= 1.0f) {
+            gainReduction = std::pow(inputLevel / compressorThreshold_,
+                                     1.0f / compressorRatio_ - 1.0f);
+        } else {
+            float overThreshold = (inputLevel - compressorThreshold_) / (1.0f - compressorThreshold_);
+            float targetGain = 1.0f - overThreshold * (1.0f - 1.0f / compressorRatio_);
+            gainReduction = targetGain / (inputLevel + 0.0001f);
+        }
     }
     float attackCoeff = 1.0f - std::exp(-1.0f / (compressorAttack_ * 0.001f * static_cast<float>(44100.0)));
     float releaseCoeff = 1.0f - std::exp(-1.0f / (compressorRelease_ * 0.001f * static_cast<float>(44100.0)));
