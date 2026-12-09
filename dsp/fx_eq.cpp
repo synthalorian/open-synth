@@ -83,20 +83,21 @@ void EqProcessor::updateCoefficients(double sampleRate) {
         double A = std::pow(10.0, lowGain_ / 40.0);
         double alpha = std::sin(w0) * std::sqrt(2.0) * 0.5;
 
-        lowFilter_.b1 = -2.0 * std::cos(w0);
-        lowFilter_.b2 = 1.0 - alpha;
-        lowFilter_.a0 = A * ((A + 1.0) - (A - 1.0) * std::cos(w0) + 2.0 * std::sqrt(A) * alpha);
-        lowFilter_.a1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * std::cos(w0));
-        lowFilter_.a2 = A * ((A + 1.0) - (A - 1.0) * std::cos(w0) - 2.0 * std::sqrt(A) * alpha);
+        const double cosine = std::cos(w0);
+        const double denominator = (A + 1.0) + (A - 1.0) * cosine + 2.0 * std::sqrt(A) * alpha;
+        const double reciprocalA1 = -2.0 * ((A - 1.0) + (A + 1.0) * cosine);
+        const double reciprocalA2 = (A + 1.0) + (A - 1.0) * cosine - 2.0 * std::sqrt(A) * alpha;
+        lowFilter_.a0 = A * ((A + 1.0) - (A - 1.0) * cosine + 2.0 * std::sqrt(A) * alpha);
+        lowFilter_.a1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cosine);
+        lowFilter_.a2 = A * ((A + 1.0) - (A - 1.0) * cosine - 2.0 * std::sqrt(A) * alpha);
 
         // Normalize
-        double denom = (A + 1.0) + (A - 1.0) * std::cos(w0) + 2.0 * std::sqrt(A) * alpha;
-        if (denom != 0.0) {
-            lowFilter_.a0 /= denom;
-            lowFilter_.a1 /= denom;
-            lowFilter_.a2 /= denom;
-            lowFilter_.b1 = -lowFilter_.b1 / denom;
-            lowFilter_.b2 = -lowFilter_.b2 / denom;
+        if (denominator != 0.0) {
+            lowFilter_.a0 /= denominator;
+            lowFilter_.a1 /= denominator;
+            lowFilter_.a2 /= denominator;
+            lowFilter_.b1 = reciprocalA1 / denominator;
+            lowFilter_.b2 = reciprocalA2 / denominator;
         }
     }
 
@@ -117,8 +118,8 @@ void EqProcessor::updateCoefficients(double sampleRate) {
             midFilter_.a0 = b0 / a0;
             midFilter_.a1 = b1 / a0;
             midFilter_.a2 = b2 / a0;
-            midFilter_.b1 = -a1 / a0;
-            midFilter_.b2 = -a2 / a0;
+            midFilter_.b1 = a1 / a0;
+            midFilter_.b2 = a2 / a0;
         }
     }
 
@@ -128,19 +129,20 @@ void EqProcessor::updateCoefficients(double sampleRate) {
         double A = std::pow(10.0, highGain_ / 40.0);
         double alpha = std::sin(w0) * std::sqrt(2.0) * 0.5;
 
-        highFilter_.b1 = -2.0 * std::cos(w0);
-        highFilter_.b2 = 1.0 - alpha;
-        highFilter_.a0 = A * ((A + 1.0) + (A - 1.0) * std::cos(w0) + 2.0 * std::sqrt(A) * alpha);
-        highFilter_.a1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * std::cos(w0));
-        highFilter_.a2 = A * ((A + 1.0) + (A - 1.0) * std::cos(w0) - 2.0 * std::sqrt(A) * alpha);
+        const double cosine = std::cos(w0);
+        const double denominator = (A + 1.0) - (A - 1.0) * cosine + 2.0 * std::sqrt(A) * alpha;
+        const double reciprocalA1 = 2.0 * ((A - 1.0) - (A + 1.0) * cosine);
+        const double reciprocalA2 = (A + 1.0) - (A - 1.0) * cosine - 2.0 * std::sqrt(A) * alpha;
+        highFilter_.a0 = A * ((A + 1.0) + (A - 1.0) * cosine + 2.0 * std::sqrt(A) * alpha);
+        highFilter_.a1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cosine);
+        highFilter_.a2 = A * ((A + 1.0) + (A - 1.0) * cosine - 2.0 * std::sqrt(A) * alpha);
 
-        double denom = (A + 1.0) - (A - 1.0) * std::cos(w0) + 2.0 * std::sqrt(A) * alpha;
-        if (denom != 0.0) {
-            highFilter_.a0 /= denom;
-            highFilter_.a1 /= denom;
-            highFilter_.a2 /= denom;
-            highFilter_.b1 = -highFilter_.b1 / denom;
-            highFilter_.b2 = -highFilter_.b2 / denom;
+        if (denominator != 0.0) {
+            highFilter_.a0 /= denominator;
+            highFilter_.a1 /= denominator;
+            highFilter_.a2 /= denominator;
+            highFilter_.b1 = reciprocalA1 / denominator;
+            highFilter_.b2 = reciprocalA2 / denominator;
         }
     }
 }
