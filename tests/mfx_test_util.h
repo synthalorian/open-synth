@@ -62,6 +62,7 @@ inline void runCase(const char* name, Function&& function) {
     } else {
         std::fprintf(stdout, "PASS  %s\n", name);
     }
+    std::fflush(stdout);
 }
 
 inline int finish() {

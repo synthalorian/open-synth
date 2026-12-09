@@ -985,9 +985,10 @@ void testLegacyDelayTiming() {
 } // namespace
 
 int main() {
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::fprintf(stderr, "mfx_coverage_test start\n");
-    std::fflush(stderr);
+    // MSVC's setvbuf rejects _IOLBF with size 0 (invalid parameter, fast-fail
+    // 0xc0000409), so request full buffering with an explicit size. runCase
+    // flushes after every case, which keeps output ordered if a case crashes.
+    std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
     std::srand(0x4d46);
     testFactoryConstruction();
     testDescriptors();
