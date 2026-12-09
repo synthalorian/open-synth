@@ -29,7 +29,6 @@ private:
     float rate_ = 2.5f;     // Hz
     float depth_ = 0.7f;
     float tone_ = 0.5f;
-    float mix_ = 0.5f;
 
     double phase_ = 0.0;
     float hornDelay_[2048] = {};

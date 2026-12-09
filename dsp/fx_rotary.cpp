@@ -5,9 +5,14 @@
 namespace opensynth {
 
 RotaryProcessor::RotaryProcessor()
-    : FxProcessor(FxType::Rotary) {}
+    : FxProcessor(FxType::Rotary) {
+    mix_ = 0.5f;
+}
 
 void RotaryProcessor::process(float& left, float& right, double sampleRate) {
+    const float dryLeft = left;
+    const float dryRight = right;
+
     // Advance rotary phase
     phase_ += rate_ / sampleRate;
     if (phase_ >= 1.0) phase_ -= 1.0;
@@ -64,8 +69,8 @@ void RotaryProcessor::process(float& left, float& right, double sampleRate) {
     right = (drumOut * 0.7f + input * 0.3f) * tremoloMod;
 
     // Apply wet/dry mix
-    left = applyMix(input, left);
-    right = applyMix(input, right);
+    left = applyMix(dryLeft, left);
+    right = applyMix(dryRight, right);
 }
 
 void RotaryProcessor::reset() {
