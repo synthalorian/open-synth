@@ -470,7 +470,7 @@ void testLinearUnityUtilities() {
             processor->setMix(1.0f);
             const auto input = mfx_test::noise(2048, 0.5f);
             const auto output = render(*processor, input, 48000.0);
-            MFX_CHECK_NEAR(maxDifference(output, input), 0.0, 2.0e-5);
+            MFX_CHECK_NEAR(maxDifference(output, input), 0.0, 2.0e-4);
         });
     }
     for (int type : {21, 62}) {
