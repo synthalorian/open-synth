@@ -219,8 +219,11 @@ void LegacyFxProcessor::processChorus(float& left, float& right, double sampleRa
 // ── Delay ─────────────────────────────────────────────────────────────────────
 
 void LegacyFxProcessor::updateDelayBufferSize(double sampleRate) {
-    uint32_t newSize = static_cast<uint32_t>(delayTimeMs_ * 0.001 * sampleRate);
-    if (newSize < 1) newSize = 1;
+    // delayBuffer_ interleaves L and R, so one frame is two entries and the
+    // write position advances by two per frame. Store the delay in entries.
+    uint32_t frames = static_cast<uint32_t>(delayTimeMs_ * 0.001 * sampleRate);
+    if (frames < 1) frames = 1;
+    uint32_t newSize = frames * 2;
     if (newSize > MAX_DELAY_SAMPLES) newSize = MAX_DELAY_SAMPLES;
     delayBufferSize_ = newSize;
 }
@@ -235,7 +238,8 @@ void LegacyFxProcessor::processDelay(float& left, float& right, double /*sampleR
         ? delayWritePos_ - delayBufferSize_
         : MAX_DELAY_SAMPLES + delayWritePos_ - delayBufferSize_;
     float delayedL = delayBuffer_[readPos];
-    float delayedR = (readPos + 1 < MAX_DELAY_SAMPLES) ? delayBuffer_[readPos + 1] : 0.0f;
+    const uint32_t readPosR = (readPos + 1) % MAX_DELAY_SAMPLES;
+    float delayedR = delayBuffer_[readPosR];
 
     float fbL = clamp(left + delayedL * delayFeedback_, -2.0f, 2.0f);
     float fbR = clamp(right + delayedR * delayFeedback_, -2.0f, 2.0f);
