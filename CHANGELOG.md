@@ -4,6 +4,13 @@ All notable changes to Open Synth are documented here.
 
 ## [Unreleased]
 
+### Added
+- `mfx_coverage_test`: deterministic factory, parameter, signal-safety, reset/state, stereo, sample-rate, chunking, and routing coverage for every MFX type, registered with CTest and CI. See `docs/MFX_TESTS.md`.
+
+### Fixed
+- Completed FX factory creation and descriptor/normalized-parameter contracts, implemented full-parallel routing and master mix, and corrected EQ/Resonant Filter/Parametric EQ instability.
+- Corrected Rotary mix/dry-stereo handling, removed Overdrive/Octaver DC and unbounded state, prevented the legacy Compressor's 0 dB threshold singularity, and flushed denormal FX tails.
+
 ### Changed
 - **License changed from Apache-2.0 to AGPL-3.0-only** as of the next release, because JUCE is used under its AGPLv3 option. Releases up to and including 2.3.0 remain under Apache-2.0. Third-party licenses are listed in the new NOTICE file.
 
