@@ -932,6 +932,52 @@ void testParameterSteps() {
     }
 }
 
+// Legacy Delay timing: the delay line is interleaved (L, R per frame), and the
+// write position advances by two entries per frame. The requested delay in
+// frames is delayTimeMs * sampleRate / 1000, so the read offset in buffer
+// entries must be twice that. Checks the first echo of an impulse on both
+// channels at three sample rates, including odd frame counts (44.1 kHz, 300 ms).
+void testLegacyDelayTiming() {
+    constexpr std::array<double, 3> sampleRates{44100.0, 48000.0, 96000.0};
+    constexpr std::array<float, 3> delayTimesMs{100.0f, 250.0f, 300.0f};
+    for (double sampleRate : sampleRates) {
+        for (float delayMs : delayTimesMs) {
+            char name[96];
+            std::snprintf(name, sizeof name, "legacy delay/timing %.0f ms@%d",
+                          delayMs, static_cast<int>(sampleRate));
+            mfx_test::runCase(name, [sampleRate, delayMs] {
+                auto processor = createProcessor(static_cast<int>(FxType::Delay));
+                MFX_CHECK(processor != nullptr);
+                if (!processor) return;
+                processor->setSampleRate(sampleRate);
+                processor->setParam(0, delayMs);  // Time, ms (physical units)
+                processor->setParam(1, 0.0f);     // Feedback
+                processor->setParam(2, 1.0f);     // Mix: fully wet
+                processor->reset();
+                const long expected = std::lround(delayMs * 0.001 * sampleRate);
+                const long count = expected * 2 + 64;
+                long firstLeft = -1;
+                long firstRight = -1;
+                for (long index = 0; index < count; ++index) {
+                    float left = index == 0 ? 1.0f : 0.0f;
+                    float right = index == 0 ? 0.5f : 0.0f;
+                    processor->process(left, right, sampleRate);
+                    if (index > 0 && firstLeft < 0 && std::fabs(left) > 1.0e-3f) firstLeft = index;
+                    if (index > 0 && firstRight < 0 && std::fabs(right) > 1.0e-3f) firstRight = index;
+                }
+                MFX_CHECK(firstLeft >= 0 && std::labs(firstLeft - expected) <= 1);
+                MFX_CHECK(firstRight >= 0 && std::labs(firstRight - expected) <= 1);
+                if (!(firstLeft >= 0 && std::labs(firstLeft - expected) <= 1)
+                    || !(firstRight >= 0 && std::labs(firstRight - expected) <= 1)) {
+                    std::fprintf(stderr,
+                                 "    legacy delay %.0f ms@%.0f: expected echo at %ld frames, got L=%ld R=%ld\n",
+                                 delayMs, sampleRate, expected, firstLeft, firstRight);
+                }
+            });
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -958,5 +1004,6 @@ int main() {
     testMasterControls();
     testSlotLifetimeResetAndInvalidIndices();
     testNormalizedParametersAndEngineState();
+    testLegacyDelayTiming();
     return mfx_test::finish();
 }
