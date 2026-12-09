@@ -23,16 +23,16 @@ void OctaverProcessor::process(float& left, float& right, double sampleRate) {
 
     if (posL == posL_) {
         // Same half-cycle: accumulate
-        hwL_ += std::abs(inL);
+        hwL_ = std::min(hwL_ + std::abs(inL), 2.0f);
     } else {
         // Zero crossing: reset
-        hwL_ = std::abs(inL);
+        hwL_ = std::min(std::abs(inL), 2.0f);
     }
 
     if (posR == posR_) {
-        hwR_ += std::abs(inR);
+        hwR_ = std::min(hwR_ + std::abs(inR), 2.0f);
     } else {
-        hwR_ = std::abs(inR);
+        hwR_ = std::min(std::abs(inR), 2.0f);
     }
 
     // Half-wave rectified output (only positive half)
@@ -57,8 +57,8 @@ void OctaverProcessor::process(float& left, float& right, double sampleRate) {
     // Tone filter on octave signals
     octaveDownL = toneFilter(octaveDownL, toneL_);
     octaveDownR = toneFilter(octaveDownR, toneR_);
-    octaveUpL = toneFilter(octaveUpL, toneL_);
-    octaveUpR = toneFilter(octaveUpR, toneR_);
+    octaveUpL = toneFilter(octaveUpL, toneUpL_);
+    octaveUpR = toneFilter(octaveUpR, toneUpR_);
 
     // Mix based on octave param
     float wetL = 0.0f;
@@ -111,6 +111,7 @@ void OctaverProcessor::reset() {
     fwL_ = fwR_ = 0.0f;
     dcL_ = dcR_ = 0.0f;
     toneL_ = toneR_ = 0.0f;
+    toneUpL_ = toneUpR_ = 0.0f;
 }
 
 void OctaverProcessor::setParam(int index, float value) {

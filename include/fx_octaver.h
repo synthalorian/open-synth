@@ -51,6 +51,8 @@ private:
     // Tone filter state
     float toneL_ = 0.0f;
     float toneR_ = 0.0f;
+    float toneUpL_ = 0.0f;
+    float toneUpR_ = 0.0f;
 
     float toneFilter(float input, float& state);
     float dcBlock(float input, float& state);

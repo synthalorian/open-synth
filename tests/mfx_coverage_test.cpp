@@ -212,7 +212,7 @@ void testDefaultSignalSafety() {
                     auto processor = createProcessor(type);
                     MFX_CHECK(processor != nullptr);
                     if (!processor) return;
-                    const auto input = stressInput(pattern, 512, sampleRate);
+                    const auto input = stressInput(pattern, 4096, sampleRate);
                     const auto output = render(*processor, input, sampleRate, 8192);
                     const auto stats = analyze(output, input.size());
                     checkSignalStats(stats);
