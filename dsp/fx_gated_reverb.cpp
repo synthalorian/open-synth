@@ -85,8 +85,8 @@ void GatedReverbProcessor::setParam(int index, float value) {
     switch (index) {
     case SIZE:        size_ = std::clamp(value, 0.0f, 1.0f); break;
     case GATE_THRESH: gateThresh_ = std::clamp(value, 0.0f, 1.0f); break;
-    case ATTACK:      attackMs_ = value; break;
-    case HOLD:        holdMs_ = value; break;
+    case ATTACK:      attackMs_ = std::clamp(value, 1.0f, 50.0f); break;
+    case HOLD:        holdMs_ = std::clamp(value, 10.0f, 500.0f); break;
     case MIX:         mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }

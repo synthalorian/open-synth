@@ -229,6 +229,14 @@ void SynthEngineWrapper::setFxType(int slot, int type)
 void SynthEngineWrapper::setFxParam(int slot, int param, float value)
 {
     if (!engine_) return;
+    // Host knobs and preset/APVTS values are normalized 0-1. Convert through
+    // the slot's descriptor (log taper for positive ms/Hz ranges) so the
+    // processor receives physical units. Direct FxEngine::setSlotParam stays
+    // in physical units for callers that already pass them.
+    if (slot >= 0 && slot < MAX_FX_SLOTS) {
+        const int typeId = static_cast<int>(engine_->fxEngine().slotType(slot));
+        value = FxProcessor::mapNormalized(typeId, param, value);
+    }
     engine_->fxEngine().setSlotParam(slot, param, value);
 }
 

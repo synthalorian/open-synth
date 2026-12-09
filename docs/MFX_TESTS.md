@@ -59,4 +59,8 @@ Slot mutators with an index outside 0–4 are no-ops. `getSlotParams` leaves the
 
 ### Out-of-range parameter input
 
-The host sends normalized 0-1 values to FxEngine::setSlotParam, while many descriptors list physical units (ms, Hz, dB). The out-of-range checks therefore accept either behaviour: the processor clamps to the descriptor bound, or it stores the raw value. Auto-Wah attack/release, Gated Reverb attack/hold, Multi-tap and Ping-Pong delay time, and Ring Mod frequency keep master's raw-value behaviour.
+The plugin's FX knobs, host automation, and preset/APVTS values are normalized 0-1. `SynthEngineWrapper::setFxParam` maps that knob through `FxProcessor::mapNormalized` before `FxEngine::setSlotParam`, so processors receive physical units. Time (ms) and frequency (Hz) descriptors with a positive minimum use a log taper; other units stay linear. Knob 0 hits the descriptor minimum and knob 1 hits the maximum. Direct `FxEngine::setSlotParam` calls remain in physical units.
+
+Factory presets store MFX slot types and parameters as zero (no MFX slot enabled), so this mapping does not change factory preset audio. Stored preset and plugin-state values stay normalized 0-1; they are not rewritten.
+
+Processors clamp out-of-range physical inputs to the descriptor bounds, including Auto-Wah attack/release, Gated Reverb attack/hold, Multi-tap and Ping-Pong delay time, and Ring Mod frequency. The out-of-range checks require that clamp.

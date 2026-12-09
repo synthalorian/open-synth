@@ -62,8 +62,8 @@ void AutoWahProcessor::setParam(int index, float value) {
     case SENSITIVITY: sensitivity_ = std::clamp(value, 0.0f, 1.0f); break;
     case RESONANCE:   resonance_ = std::clamp(value, 0.0f, 1.0f); break;
     case RANGE:       range_ = std::clamp(value, 0.0f, 1.0f); break;
-    case ATTACK:      attackMs_ = value; break;
-    case RELEASE:     releaseMs_ = value; break;
+    case ATTACK:      attackMs_ = std::clamp(value, 1.0f, 100.0f); break;
+    case RELEASE:     releaseMs_ = std::clamp(value, 10.0f, 500.0f); break;
     case MIX:         mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }

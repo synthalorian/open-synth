@@ -153,17 +153,39 @@ public:
     float mix() const { return mix_; }
     void setMix(float m) { mix_ = m; }
 
+    // Time (ms) and frequency (Hz) use a log taper when the descriptor minimum
+    // is positive, so the middle of the 0-1 knob is the geometric mean.
+    // Ranges that include 0, and non-time/frequency units (dB, mix, ...), stay linear.
+    static bool usesLogTaper(const FxParamDescriptor& parameter) {
+        const char* unit = parameter.unit ? parameter.unit : "";
+        const bool timeOrFrequency =
+            (unit[0] == 'm' && unit[1] == 's' && unit[2] == '\0')
+            || (unit[0] == 'H' && unit[1] == 'z' && unit[2] == '\0');
+        return timeOrFrequency && parameter.minValue > 0.0f
+            && parameter.maxValue > parameter.minValue;
+    }
+
     static float mapNormalized(int fxTypeId, int paramIndex, float normalized) {
         const auto descriptor = getDescriptor(fxTypeId);
         if (paramIndex < 0 || paramIndex >= descriptor.numParams) return normalized;
         const auto& parameter = descriptor.params[paramIndex];
-        return parameter.minValue + std::clamp(normalized, 0.0f, 1.0f)
-            * (parameter.maxValue - parameter.minValue);
+        const float n = std::clamp(normalized, 0.0f, 1.0f);
+        if (usesLogTaper(parameter)) {
+            return parameter.minValue
+                * std::pow(parameter.maxValue / parameter.minValue, n);
+        }
+        return parameter.minValue + n * (parameter.maxValue - parameter.minValue);
     }
     static float unmapNormalized(int fxTypeId, int paramIndex, float actual) {
         const auto descriptor = getDescriptor(fxTypeId);
         if (paramIndex < 0 || paramIndex >= descriptor.numParams) return actual;
         const auto& parameter = descriptor.params[paramIndex];
+        if (usesLogTaper(parameter)) {
+            const float ratio = parameter.maxValue / parameter.minValue;
+            if (actual <= parameter.minValue) return 0.0f;
+            if (actual >= parameter.maxValue) return 1.0f;
+            return std::clamp(std::log(actual / parameter.minValue) / std::log(ratio), 0.0f, 1.0f);
+        }
         const float span = parameter.maxValue - parameter.minValue;
         return span != 0.0f
             ? std::clamp((actual - parameter.minValue) / span, 0.0f, 1.0f) : 0.0f;
