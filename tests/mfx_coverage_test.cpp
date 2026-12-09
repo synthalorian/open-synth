@@ -79,10 +79,24 @@ void testParameterRanges() {
                 const float span = parameter.maxValue - parameter.minValue;
                 const float margin = std::max(0.001f, std::abs(span) * 0.01f);
                 const float tolerance = std::max(0.00001f, std::abs(span) * 0.00001f);
+                // Out-of-range input: a processor may clamp to the descriptor bound or
+                // store the raw value. The host sends normalized 0-1 values through
+                // setSlotParam, so processors whose descriptor is in physical units
+                // (ms, Hz) must not clamp 0-1 inputs up to the descriptor minimum.
                 processor->setParam(index, parameter.minValue - margin);
-                MFX_CHECK_NEAR(processor->getParam(index), parameter.minValue, tolerance);
+                {
+                    const float got = processor->getParam(index);
+                    MFX_CHECK(std::isfinite(got));
+                    MFX_CHECK(std::fabs(got - parameter.minValue) <= tolerance
+                              || std::fabs(got - (parameter.minValue - margin)) <= tolerance);
+                }
                 processor->setParam(index, parameter.maxValue + margin);
-                MFX_CHECK_NEAR(processor->getParam(index), parameter.maxValue, tolerance);
+                {
+                    const float got = processor->getParam(index);
+                    MFX_CHECK(std::isfinite(got));
+                    MFX_CHECK(std::fabs(got - parameter.maxValue) <= tolerance
+                              || std::fabs(got - (parameter.maxValue + margin)) <= tolerance);
+                }
                 processor->setParam(index, parameter.minValue);
                 MFX_CHECK_NEAR(processor->getParam(index), parameter.minValue, tolerance);
                 processor->setParam(index, parameter.maxValue);

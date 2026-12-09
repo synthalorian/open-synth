@@ -56,3 +56,7 @@ The right-channel-zero assertion excludes effects whose designs intentionally mo
 ## Invalid indices
 
 Slot mutators with an index outside 0–4 are no-ops. `getSlotParams` leaves the destination untouched. An invalid `setSlotProcessor` call does not take ownership, so the caller retains and must destroy that pointer. Invalid `busGain()` reads return 1 and invalid `setBusGain()` calls are no-ops. The direct `slot()` and `slotType()` accessors require an index in 0–4; they intentionally remain unchecked, and the tests do not invoke them out of range.
+
+### Out-of-range parameter input
+
+The host sends normalized 0-1 values to FxEngine::setSlotParam, while many descriptors list physical units (ms, Hz, dB). The out-of-range checks therefore accept either behaviour: the processor clamps to the descriptor bound, or it stores the raw value. Auto-Wah attack/release, Gated Reverb attack/hold, Multi-tap and Ping-Pong delay time, and Ring Mod frequency keep master's raw-value behaviour.

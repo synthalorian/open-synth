@@ -68,7 +68,7 @@ void MultitapDelayProcessor::reset() {
 
 void MultitapDelayProcessor::setParam(int index, float value) {
     switch (index) {
-    case TIME:     timeMs_ = std::clamp(value, 50.0f, 1000.0f); break;
+    case TIME:     timeMs_ = value; break;
     case SPREAD:   spread_ = std::clamp(value, 0.0f, 1.0f); break;
     case FEEDBACK: feedback_ = std::clamp(value, 0.0f, 0.95f); break;
     case TONE:     tone_ = std::clamp(value, 0.0f, 1.0f); break;

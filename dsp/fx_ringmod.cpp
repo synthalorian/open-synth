@@ -38,7 +38,7 @@ void RingModProcessor::reset() {
 
 void RingModProcessor::setParam(int index, float value) {
     switch (index) {
-    case FREQUENCY:     frequency_ = std::clamp(value, 20.0f, 5000.0f); break;
+    case FREQUENCY:     frequency_ = value; break;
     case STEREO_OFFSET: stereoOffset_ = std::clamp(value, 0.0f, 1.0f); break;
     case MIX:           mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
