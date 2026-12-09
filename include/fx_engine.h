@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -152,8 +153,21 @@ public:
     float mix() const { return mix_; }
     void setMix(float m) { mix_ = m; }
 
-    static float mapNormalized(int /*fxTypeId*/, int /*paramIndex*/, float normalized) { return normalized; }
-    static float unmapNormalized(int /*fxTypeId*/, int /*paramIndex*/, float actual) { return actual; }
+    static float mapNormalized(int fxTypeId, int paramIndex, float normalized) {
+        const auto descriptor = getDescriptor(fxTypeId);
+        if (paramIndex < 0 || paramIndex >= descriptor.numParams) return normalized;
+        const auto& parameter = descriptor.params[paramIndex];
+        return parameter.minValue + std::clamp(normalized, 0.0f, 1.0f)
+            * (parameter.maxValue - parameter.minValue);
+    }
+    static float unmapNormalized(int fxTypeId, int paramIndex, float actual) {
+        const auto descriptor = getDescriptor(fxTypeId);
+        if (paramIndex < 0 || paramIndex >= descriptor.numParams) return actual;
+        const auto& parameter = descriptor.params[paramIndex];
+        const float span = parameter.maxValue - parameter.minValue;
+        return span != 0.0f
+            ? std::clamp((actual - parameter.minValue) / span, 0.0f, 1.0f) : 0.0f;
+    }
     static FxTypeDescriptor getDescriptor(int fxTypeId);
 
 protected:
