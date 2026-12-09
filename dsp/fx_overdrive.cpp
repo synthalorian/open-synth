@@ -38,6 +38,8 @@ float OverdriveProcessor::distort(float sample) {
     float bias = warmth_ * 0.3f;
     x += bias;
 
+    const float zeroOffset = std::tanh(bias * 1.4f);
+
     // Asymmetric tanh for tube-like warmth
     if (x > 0.0f) {
         x = std::tanh(x * 1.4f);
@@ -45,7 +47,7 @@ float OverdriveProcessor::distort(float sample) {
         x = std::tanh(x * 2.0f) * 0.85f;
     }
 
-    x -= bias * 0.5f; // Compensate DC shift
+    x -= zeroOffset;
     return std::clamp(x, -1.0f, 1.0f);
 }
 
