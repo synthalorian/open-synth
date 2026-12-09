@@ -383,6 +383,12 @@ target_compile_definitions(mfx_coverage_test PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
 )
+# Windows default stack is 1 MB. LegacyFxProcessor alone is ~0.88 MB, and the
+# coverage test constructs SynthEngine plus processors. Give this test 16 MB so
+# MSVC does not fast-fail with 0xc0000409.
+if(MSVC)
+    target_link_options(mfx_coverage_test PRIVATE /STACK:16777216)
+endif()
 
 # ── DSP regression tests (envelopes, voice stealing, band-limiting) ──────────
 add_executable(dsp_polish_test

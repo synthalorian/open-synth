@@ -79,23 +79,20 @@ void testParameterRanges() {
                 const float span = parameter.maxValue - parameter.minValue;
                 const float margin = std::max(0.001f, std::abs(span) * 0.01f);
                 const float tolerance = std::max(0.00001f, std::abs(span) * 0.00001f);
-                // Out-of-range input: a processor may clamp to the descriptor bound or
-                // store the raw value. The host sends normalized 0-1 values through
-                // setSlotParam, so processors whose descriptor is in physical units
-                // (ms, Hz) must not clamp 0-1 inputs up to the descriptor minimum.
+                // Processors store physical units and clamp to the descriptor bounds.
+                // The plugin maps its 0-1 knobs through mapNormalized before calling
+                // setParam, so a 0-1 host value is not an out-of-range physical input.
                 processor->setParam(index, parameter.minValue - margin);
                 {
                     const float got = processor->getParam(index);
                     MFX_CHECK(std::isfinite(got));
-                    MFX_CHECK(std::fabs(got - parameter.minValue) <= tolerance
-                              || std::fabs(got - (parameter.minValue - margin)) <= tolerance);
+                    MFX_CHECK_NEAR(got, parameter.minValue, tolerance);
                 }
                 processor->setParam(index, parameter.maxValue + margin);
                 {
                     const float got = processor->getParam(index);
                     MFX_CHECK(std::isfinite(got));
-                    MFX_CHECK(std::fabs(got - parameter.maxValue) <= tolerance
-                              || std::fabs(got - (parameter.maxValue + margin)) <= tolerance);
+                    MFX_CHECK_NEAR(got, parameter.maxValue, tolerance);
                 }
                 processor->setParam(index, parameter.minValue);
                 MFX_CHECK_NEAR(processor->getParam(index), parameter.minValue, tolerance);
@@ -756,6 +753,13 @@ void testNormalizedParametersAndEngineState() {
                 const float tolerance = std::max(1.0e-5f, std::abs(span) * 1.0e-5f);
                 MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 0.0f), parameter.minValue, tolerance);
                 MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 1.0f), parameter.maxValue, tolerance);
+                if (FxProcessor::usesLogTaper(parameter)) {
+                    const float geometric = std::sqrt(parameter.minValue * parameter.maxValue);
+                    MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 0.5f), geometric, tolerance);
+                } else {
+                    const float midpoint = parameter.minValue + 0.5f * span;
+                    MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 0.5f), midpoint, tolerance);
+                }
                 MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, -0.5f), parameter.minValue, tolerance);
                 MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 1.5f), parameter.maxValue, tolerance);
                 const float normalized = FxProcessor::unmapNormalized(type, index, parameter.defaultValue);
@@ -982,6 +986,8 @@ void testLegacyDelayTiming() {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::fprintf(stderr, "mfx_coverage_test start\n");
+    std::fflush(stderr);
     std::srand(0x4d46);
     testFactoryConstruction();
     testDescriptors();
