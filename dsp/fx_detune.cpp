@@ -99,7 +99,7 @@ void DetuneProcessor::reset() {
 void DetuneProcessor::setParam(int index, float value) {
     switch (index) {
     case AMOUNT: amount_ = std::clamp(value, -50.0f, 50.0f); break;
-    case MIX:    mix_ = value; break;
+    case MIX:    mix_ = std::clamp(value, 0.0f, 1.0f); break;
     case SPREAD: spread_ = std::clamp(value, 0.0f, 1.0f); break;
     case VOICES: voiceCount_ = static_cast<int>(std::clamp(value, 1.0f, 4.0f)); break;
     default: break;

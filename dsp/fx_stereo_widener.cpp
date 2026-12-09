@@ -66,8 +66,8 @@ void StereoWidenerProcessor::setParam(int index, float value) {
     switch (index) {
     case WIDTH:     width_ = std::clamp(value, 0.0f, 2.0f); break;
     case HAAS_DELAY: haasMs_ = std::clamp(value, 0.0f, 30.0f); break;
-    case MONO_BASS: monoBass_ = value; break;
-    case MIX:       mix_ = value; break;
+    case MONO_BASS: monoBass_ = std::clamp(value, 0.0f, 1.0f); break;
+    case MIX:       mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

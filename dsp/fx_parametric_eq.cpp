@@ -117,7 +117,7 @@ void ParametricEQProcessor::setParam(int index, float value) {
     case MID_Q:     midQ_ = std::clamp(value, 0.1f, 10.0f); coeffsDirty_ = true; break;
     case HIGH_FREQ: highFreq_ = std::clamp(value, 1000.0f, 20000.0f); coeffsDirty_ = true; break;
     case HIGH_GAIN: highGain_ = std::clamp(value, -18.0f, 18.0f); coeffsDirty_ = true; break;
-    case MIX:       mix_ = value; break;
+    case MIX:       mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

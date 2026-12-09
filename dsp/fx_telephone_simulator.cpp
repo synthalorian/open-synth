@@ -57,7 +57,7 @@ void TelephoneSimulatorProcessor::setParam(int index, float value) {
     switch (index) {
     case QUALITY:    quality_ = std::clamp(value, 0.0f, 1.0f); break;
     case DISTORTION: distortion_ = std::clamp(value, 0.0f, 1.0f); break;
-    case MIX:        mix_ = value; break;
+    case MIX:        mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

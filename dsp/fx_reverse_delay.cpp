@@ -112,7 +112,7 @@ void ReverseDelayProcessor::setParam(int index, float value) {
     switch (index) {
     case TIME:     timeMs_ = std::clamp(value, 100.0f, 2000.0f); break;
     case FEEDBACK: feedback_ = std::clamp(value, 0.0f, 0.95f); break;
-    case MIX:      mix_ = value; break;
+    case MIX:      mix_ = std::clamp(value, 0.0f, 1.0f); break;
     case DECAY:    decay_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }

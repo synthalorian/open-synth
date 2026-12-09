@@ -138,7 +138,7 @@ void CabinetSimulatorProcessor::setParam(int index, float value) {
     case TYPE:     type_ = std::clamp(value, 0.0f, 3.0f); break;
     case MIC:      mic_ = std::clamp(value, 0.0f, 2.0f); break;
     case DISTANCE: distance_ = std::clamp(value, 0.0f, 1.0f); break;
-    case MIX:      mix_ = value; break;
+    case MIX:      mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

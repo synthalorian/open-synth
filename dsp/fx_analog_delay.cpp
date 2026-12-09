@@ -71,7 +71,7 @@ void AnalogDelayProcessor::setParam(int index, float value) {
     case TIME:     timeMs_ = std::clamp(value, 50.0f, 1000.0f); break;
     case FEEDBACK: feedback_ = std::clamp(value, 0.0f, 0.95f); break;
     case TONE:     tone_ = std::clamp(value, 0.0f, 1.0f); break;
-    case MIX:      mix_ = value; break;
+    case MIX:      mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

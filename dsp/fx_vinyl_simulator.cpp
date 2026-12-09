@@ -88,7 +88,7 @@ void VinylSimulatorProcessor::setParam(int index, float value) {
     case DUST:    dust_ = std::clamp(value, 0.0f, 1.0f); break;
     case SCRATCH: scratch_ = std::clamp(value, 0.0f, 1.0f); break;
     case WARP:    warp_ = std::clamp(value, 0.0f, 1.0f); break;
-    case MIX:     mix_ = value; break;
+    case MIX:     mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

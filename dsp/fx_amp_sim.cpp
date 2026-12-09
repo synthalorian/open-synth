@@ -60,12 +60,12 @@ void AmpSimulatorProcessor::reset() {
 
 void AmpSimulatorProcessor::setParam(int index, float value) {
     switch (index) {
-    case GAIN:     gain_ = value; break;
-    case BASS:     bass_ = value; break;
-    case MID:      mid_ = value; break;
-    case TREBLE:   treble_ = value; break;
-    case PRESENCE: presence_ = value; break;
-    case MIX:      mix_ = value; break;
+    case GAIN:     gain_ = std::clamp(value, 0.0f, 1.0f); break;
+    case BASS:     bass_ = std::clamp(value, 0.0f, 1.0f); break;
+    case MID:      mid_ = std::clamp(value, 0.0f, 1.0f); break;
+    case TREBLE:   treble_ = std::clamp(value, 0.0f, 1.0f); break;
+    case PRESENCE: presence_ = std::clamp(value, 0.0f, 1.0f); break;
+    case MIX:      mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

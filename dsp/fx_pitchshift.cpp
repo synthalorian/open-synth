@@ -82,7 +82,7 @@ void PitchShiftProcessor::setParam(int index, float value) {
     switch (index) {
     case SEMITONES:   semitones_ = std::clamp(value, -12.0f, 12.0f); break;
     case WINDOW_SIZE: windowSizeMs_ = std::clamp(value, 10.0f, 100.0f); break;
-    case MIX:         mix_ = value; break;
+    case MIX:         mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

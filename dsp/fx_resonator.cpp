@@ -88,7 +88,7 @@ void ResonatorProcessor::setParam(int index, float value) {
     case FREQ:     freq_ = std::clamp(value, 20.0f, 5000.0f); coeffsDirty_ = true; break;
     case DECAY:    decay_ = std::clamp(value, 0.0f, 1.0f); coeffsDirty_ = true; break;
     case MATERIAL: material_ = std::clamp(value, 0.0f, 1.0f); coeffsDirty_ = true; break;
-    case MIX:      mix_ = value; break;
+    case MIX:      mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

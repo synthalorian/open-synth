@@ -60,7 +60,7 @@ void MaximizerProcessor::setParam(int index, float value) {
     case CEILING: ceiling_ = std::clamp(value, -12.0f, 0.0f); break;
     case RELEASE: release_ = std::clamp(value, 1.0f, 1000.0f); break;
     case DRIVE:   drive_ = std::clamp(value, 0.0f, 1.0f); break;
-    case MIX:     mix_ = value; break;
+    case MIX:     mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

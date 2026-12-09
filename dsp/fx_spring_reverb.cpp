@@ -82,10 +82,10 @@ void SpringReverbProcessor::reset() {
 
 void SpringReverbProcessor::setParam(int index, float value) {
     switch (index) {
-    case DECAY:      decay_ = value; break;
-    case DAMPING:    damping_ = value; break;
-    case BRIGHTNESS: brightness_ = value; break;
-    case MIX:        mix_ = value; break;
+    case DECAY:      decay_ = std::clamp(value, 0.0f, 1.0f); break;
+    case DAMPING:    damping_ = std::clamp(value, 0.0f, 1.0f); break;
+    case BRIGHTNESS: brightness_ = std::clamp(value, 0.0f, 1.0f); break;
+    case MIX:        mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

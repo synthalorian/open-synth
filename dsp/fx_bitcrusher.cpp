@@ -43,8 +43,8 @@ void BitcrusherProcessor::setParam(int index, float value) {
     switch (index) {
     case BITS:        bits_ = std::clamp(value, 1.0f, 16.0f); break;
     case SAMPLE_RATE: sampleRate_ = std::clamp(value, 100.0f, 44100.0f); break;
-    case DRIVE:       drive_ = value; break;
-    case MIX:         mix_ = value; break;
+    case DRIVE:       drive_ = std::clamp(value, 0.0f, 1.0f); break;
+    case MIX:         mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }

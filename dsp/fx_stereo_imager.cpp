@@ -39,7 +39,7 @@ void StereoImagerProcessor::setParam(int index, float value) {
     case WIDTH: width_ = std::clamp(value, 0.0f, 2.0f); break;
     case MID:   midGain_ = std::clamp(value, 0.0f, 2.0f); break;
     case SIDE:  sideGain_ = std::clamp(value, 0.0f, 2.0f); break;
-    case MIX:   mix_ = value; break;
+    case MIX:   mix_ = std::clamp(value, 0.0f, 1.0f); break;
     default: break;
     }
 }
