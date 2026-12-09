@@ -26,8 +26,8 @@ void StereoWidenerProcessor::process(float& left, float& right, double sampleRat
     int haasSamples = static_cast<int>(haasMs_ * 0.001f * sampleRate_);
     if (haasSamples >= MAX_DELAY) haasSamples = MAX_DELAY - 1;
 
-    delayL_[writePos_] = mid + side;
-    delayR_[writePos_] = mid - side;
+    delayL_[writePos_] = flushFxDenormal(mid + side);
+    delayR_[writePos_] = flushFxDenormal(mid - side);
 
     int rpL = writePos_;
     int rpR = writePos_ - haasSamples;
@@ -41,16 +41,16 @@ void StereoWidenerProcessor::process(float& left, float& right, double sampleRat
         float bassCutoff = 200.0f / sampleRate_;
         float bassL = lpfL_ + bassCutoff * (wetL - lpfL_);
         float bassR = lpfR_ + bassCutoff * (wetR - lpfR_);
-        lpfL_ = bassL;
-        lpfR_ = bassR;
+        lpfL_ = flushFxDenormal(bassL);
+        lpfR_ = flushFxDenormal(bassR);
 
         float monoBass = (bassL + bassR) * 0.5f;
         wetL = wetL * (1.0f - monoBass_) + monoBass * monoBass_;
         wetR = wetR * (1.0f - monoBass_) + monoBass * monoBass_;
     }
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 
     writePos_ = (writePos_ + 1) % MAX_DELAY;
 }

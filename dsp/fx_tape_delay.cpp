@@ -27,7 +27,7 @@ float TapeDelayProcessor::lowpass(float input, float& state, double sr) {
     float f = freq / static_cast<float>(sr);
     if (f > 0.49f) f = 0.49f;
     float coeff = 2.0f * 3.14159265f * f;
-    state += coeff * (input - state);
+    state = flushFxDenormal(state + coeff * (input - state));
     return state;
 }
 
@@ -59,14 +59,14 @@ void TapeDelayProcessor::process(float& left, float& right, double sampleRate) {
     float fbR = lowpass(wetR, lpR_, sampleRate);
 
     // Write input + feedback to delay lines
-    delayLineL_[writeIndex_] = inL + fbL * feedback_;
-    delayLineR_[writeIndex_] = inR + fbR * feedback_;
+    delayLineL_[writeIndex_] = flushFxDenormal(inL + fbL * feedback_);
+    delayLineR_[writeIndex_] = flushFxDenormal(inR + fbR * feedback_);
 
     // Advance write pointer
     writeIndex_ = (writeIndex_ + 1) % MAX_DELAY;
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 }
 
 void TapeDelayProcessor::reset() {

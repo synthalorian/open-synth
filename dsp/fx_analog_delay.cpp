@@ -25,19 +25,19 @@ void AnalogDelayProcessor::process(float& left, float& right, double sampleRate)
 
     // 1-pole LPF in feedback path (tone control)
     float lpfCoeff = 0.05f + tone_ * 0.9f; // 0.05..0.95
-    lpfL_ += lpfCoeff * (wetL - lpfL_);
-    lpfR_ += lpfCoeff * (wetR - lpfR_);
+    lpfL_ = flushFxDenormal(lpfL_ + lpfCoeff * (wetL - lpfL_));
+    lpfR_ = flushFxDenormal(lpfR_ + lpfCoeff * (wetR - lpfR_));
 
     // Saturated feedback
     float fbL = saturate(lpfL_ * feedback_);
     float fbR = saturate(lpfR_ * feedback_);
 
     // Write input + feedback to delay line
-    delayL_[writePos_] = inL + fbL;
-    delayR_[writePos_] = inR + fbR;
+    delayL_[writePos_] = flushFxDenormal(inL + fbL);
+    delayR_[writePos_] = flushFxDenormal(inR + fbR);
 
-    left = applyMix(inL, wetL);
-    right = applyMix(inR, wetR);
+    left = flushFxDenormal(applyMix(inL, wetL));
+    right = flushFxDenormal(applyMix(inR, wetR));
 
     writePos_ = (writePos_ + 1) % MAX_DELAY;
 }
