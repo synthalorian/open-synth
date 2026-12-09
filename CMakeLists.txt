@@ -367,6 +367,23 @@ target_compile_definitions(fx_tests PRIVATE
     JUCE_USE_CURL=0
 )
 
+add_executable(mfx_coverage_test
+    tests/mfx_coverage_test.cpp
+    ${DSP_SOURCES}
+    src/instrument_realism.cpp
+)
+target_include_directories(mfx_coverage_test PRIVATE src dsp include)
+target_link_libraries(mfx_coverage_test PRIVATE
+    juce::juce_audio_basics
+    juce::juce_audio_formats
+    juce::juce_core
+    juce::juce_dsp
+)
+target_compile_definitions(mfx_coverage_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
 # ── DSP regression tests (envelopes, voice stealing, band-limiting) ──────────
 add_executable(dsp_polish_test
     tests/dsp_polish_test.cpp
@@ -520,7 +537,7 @@ target_link_libraries(pulse_width_test PRIVATE
 target_compile_definitions(pulse_width_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 enable_testing()
-foreach(test_target IN ITEMS fx_tests dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test)
+foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test)
     add_test(NAME ${test_target} COMMAND ${test_target})
     set_tests_properties(${test_target} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 180)
