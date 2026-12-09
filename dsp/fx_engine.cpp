@@ -629,6 +629,9 @@ void FxEngine::process(float& left, float& right, double sampleRate) {
     case FxRouting::PARALLEL_MFX:
         processParallelMfx(left, right, sampleRate);
         break;
+    case FxRouting::PARALLEL_FULL:
+        processParallelFull(left, right, sampleRate);
+        break;
     case FxRouting::SERIES:
     default:
         processSeries(left, right, sampleRate);
@@ -671,6 +674,28 @@ void FxEngine::processParallelMfx(float& left, float& right, double sampleRate) 
 
     left = choLeft;
     right = choRight;
+}
+
+void FxEngine::processParallelFull(float& left, float& right, double sampleRate) {
+    const float dryLeft = left;
+    const float dryRight = right;
+    float sumLeft = 0.0f;
+    float sumRight = 0.0f;
+    float gainSum = 0.0f;
+    for (int i = 0; i < MAX_FX_SLOTS; ++i) {
+        float busLeft = dryLeft;
+        float busRight = dryRight;
+        slots_[i].process(busLeft, busRight, sampleRate);
+        sumLeft += busLeft * busGains_[i];
+        sumRight += busRight * busGains_[i];
+        gainSum += busGains_[i];
+    }
+    if (gainSum > 0.0f) {
+        sumLeft /= gainSum;
+        sumRight /= gainSum;
+    }
+    left = sumLeft;
+    right = sumRight;
 }
 
 void FxEngine::setBusGain(int bus, float gain) {

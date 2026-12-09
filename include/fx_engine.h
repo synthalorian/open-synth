@@ -257,6 +257,7 @@ private:
 
     void processSeries(float& left, float& right, double sampleRate);
     void processParallelMfx(float& left, float& right, double sampleRate);
+    void processParallelFull(float& left, float& right, double sampleRate);
 };
 
 } // namespace opensynth
