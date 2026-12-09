@@ -625,6 +625,8 @@ FxTypeDescriptor FxProcessor::getDescriptor(int fxTypeId)
 
 void FxEngine::process(float& left, float& right, double sampleRate) {
     if (!masterEnabled_) return;
+    const float dryLeft = left;
+    const float dryRight = right;
     switch (routing_) {
     case FxRouting::PARALLEL_MFX:
         processParallelMfx(left, right, sampleRate);
@@ -637,6 +639,8 @@ void FxEngine::process(float& left, float& right, double sampleRate) {
         processSeries(left, right, sampleRate);
         break;
     }
+    left = dryLeft * (1.0f - masterMix_) + left * masterMix_;
+    right = dryRight * (1.0f - masterMix_) + right * masterMix_;
 }
 
 void FxEngine::processSeries(float& left, float& right, double sampleRate) {
