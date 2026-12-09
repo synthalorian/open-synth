@@ -493,6 +493,322 @@ void testLinearUnityUtilities() {
     }
 }
 
+class AffineProcessor : public FxProcessor {
+public:
+    AffineProcessor(float gainLeft, float gainRight, float offsetLeft, float offsetRight,
+                    int* calls = nullptr, int* resets = nullptr, int* destructions = nullptr)
+        : FxProcessor(FxType::Equalizer), gainLeft_(gainLeft), gainRight_(gainRight),
+          offsetLeft_(offsetLeft), offsetRight_(offsetRight), calls_(calls), resets_(resets),
+          destructions_(destructions) {
+        setEnabled(true);
+    }
+
+    ~AffineProcessor() override {
+        if (destructions_) ++*destructions_;
+    }
+
+    void process(float& left, float& right, double) override {
+        if (calls_) ++*calls_;
+        left = gainLeft_ * left + offsetLeft_;
+        right = gainRight_ * right + offsetRight_;
+    }
+
+    void reset() override {
+        if (resets_) ++*resets_;
+    }
+
+    void setParam(int, float) override {}
+    float getParam(int) const override { return 0.0f; }
+    int paramCount() const override { return 0; }
+    const char* paramName(int) const override { return ""; }
+
+private:
+    float gainLeft_;
+    float gainRight_;
+    float offsetLeft_;
+    float offsetRight_;
+    int* calls_;
+    int* resets_;
+    int* destructions_;
+};
+
+void testEmptyDisabledAndBypassedSlots() {
+    mfx_test::runCase("engine/empty slots are bit-exact", [] {
+        FxEngine engine;
+        float left = 0.25f;
+        float right = -0.75f;
+        const float dryLeft = left;
+        const float dryRight = right;
+        engine.process(left, right, 48000.0);
+        MFX_CHECK(std::memcmp(&left, &dryLeft, sizeof left) == 0);
+        MFX_CHECK(std::memcmp(&right, &dryRight, sizeof right) == 0);
+    });
+
+    mfx_test::runCase("engine/disabled and bypassed slots are bit-exact", [] {
+        FxEngine engine;
+        int calls = 0;
+        engine.setSlotProcessor(0, new AffineProcessor(1.0f, 1.0f, 1.0f, -1.0f, &calls));
+        engine.setSlotEnabled(0, false);
+        float left = 0.25f;
+        float right = -0.75f;
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.25, 0.0);
+        MFX_CHECK_NEAR(right, -0.75, 0.0);
+        MFX_CHECK(calls == 0);
+
+        engine.setSlotEnabled(0, true);
+        engine.setSlotBypassed(0, true);
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.25, 0.0);
+        MFX_CHECK_NEAR(right, -0.75, 0.0);
+        MFX_CHECK(calls == 0);
+
+        engine.setSlotBypassed(0, false);
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 1.25, 0.0);
+        MFX_CHECK_NEAR(right, -1.75, 0.0);
+        MFX_CHECK(calls == 1);
+        MFX_CHECK(engine.activeSlotCount() == 1);
+    });
+}
+
+void testSeriesOrdering() {
+    mfx_test::runCase("engine/series matches manual A then B", [] {
+        FxEngine engine;
+        engine.setSlotProcessor(0, new AffineProcessor(1.0f, 1.0f, 1.0f, 2.0f));
+        engine.setSlotProcessor(1, new AffineProcessor(2.0f, 3.0f, 0.0f, 0.0f));
+        AffineProcessor a(1.0f, 1.0f, 1.0f, 2.0f);
+        AffineProcessor b(2.0f, 3.0f, 0.0f, 0.0f);
+        float engineLeft = 1.0f;
+        float engineRight = -2.0f;
+        float manualLeft = engineLeft;
+        float manualRight = engineRight;
+        engine.process(engineLeft, engineRight, 48000.0);
+        a.process(manualLeft, manualRight, 48000.0);
+        b.process(manualLeft, manualRight, 48000.0);
+        MFX_CHECK_NEAR(engineLeft, manualLeft, 0.0);
+        MFX_CHECK_NEAR(engineRight, manualRight, 0.0);
+        MFX_CHECK_NEAR(engineLeft, 4.0, 0.0);
+        MFX_CHECK_NEAR(engineRight, 0.0, 0.0);
+    });
+
+    mfx_test::runCase("engine/series order is non-commuting", [] {
+        FxEngine engine;
+        engine.setSlotProcessor(0, new AffineProcessor(2.0f, 3.0f, 0.0f, 0.0f));
+        engine.setSlotProcessor(1, new AffineProcessor(1.0f, 1.0f, 1.0f, 2.0f));
+        float left = 1.0f;
+        float right = -2.0f;
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 3.0, 0.0);
+        MFX_CHECK_NEAR(right, -4.0, 0.0);
+    });
+}
+
+void testParallelMfxRouting() {
+    mfx_test::runCase("engine/parallel MFX weighted sum and post chain", [] {
+        FxEngine engine;
+        engine.setRouting(FxRouting::PARALLEL_MFX);
+        engine.setSlotProcessor(0, new AffineProcessor(0.0f, 0.0f, 0.2f, -0.4f));
+        engine.setSlotProcessor(1, new AffineProcessor(2.0f, 2.0f, 0.0f, 0.0f));
+        engine.setSlotProcessor(3, new AffineProcessor(1.0f, 1.0f, 0.1f, -0.2f));
+        engine.setSlotProcessor(4, new AffineProcessor(2.0f, 3.0f, 0.0f, 0.0f));
+        engine.setBusGain(0, 0.5f);
+        engine.setBusGain(1, 1.0f);
+        engine.setBusGain(2, 2.0f);
+        engine.setBusGain(3, 17.0f);
+        engine.setBusGain(4, 23.0f);
+        float left = 0.4f;
+        float right = -0.8f;
+        engine.process(left, right, 48000.0);
+        const double expectedLeft = ((0.2 * 0.5 + 0.8 + 0.4 * 2.0) / 3.5 + 0.1) * 2.0;
+        const double expectedRight = ((-0.4 * 0.5 - 1.6 - 0.8 * 2.0) / 3.5 - 0.2) * 3.0;
+        MFX_CHECK_NEAR(left, expectedLeft, 1.0e-6);
+        MFX_CHECK_NEAR(right, expectedRight, 1.0e-6);
+        for (int bus = 0; bus < MAX_FX_SLOTS; ++bus) {
+            MFX_CHECK_NEAR(engine.busGain(bus), bus == 0 ? 0.5 : bus == 1 ? 1.0 : bus == 2 ? 2.0 : bus == 3 ? 17.0 : 23.0, 0.0);
+        }
+        MFX_CHECK_NEAR(engine.busGain(-1), 1.0, 0.0);
+        MFX_CHECK_NEAR(engine.busGain(MAX_FX_SLOTS), 1.0, 0.0);
+    });
+
+    mfx_test::runCase("engine/parallel MFX zero gains", [] {
+        FxEngine engine;
+        engine.setRouting(FxRouting::PARALLEL_MFX);
+        engine.setSlotProcessor(0, new AffineProcessor(0.0f, 0.0f, 1.0f, 1.0f));
+        for (int bus = 0; bus < MAX_MFX_SLOTS; ++bus) engine.setBusGain(bus, 0.0f);
+        float left = 0.25f;
+        float right = -0.5f;
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.0, 0.0);
+        MFX_CHECK_NEAR(right, 0.0, 0.0);
+    });
+}
+
+void testParallelFullRouting() {
+    mfx_test::runCase("engine/parallel full weighted sum", [] {
+        FxEngine engine;
+        engine.setRouting(FxRouting::PARALLEL_FULL);
+        const std::array<float, MAX_FX_SLOTS> gains{0.5f, 1.0f, 1.5f, 2.0f, 2.5f};
+        for (int slot = 0; slot < MAX_FX_SLOTS; ++slot) {
+            const float offset = static_cast<float>(slot + 1) * 0.1f;
+            engine.setSlotProcessor(slot, new AffineProcessor(0.0f, 0.0f, offset, -offset));
+            engine.setBusGain(slot, gains[static_cast<size_t>(slot)]);
+        }
+        float left = 9.0f;
+        float right = -9.0f;
+        engine.process(left, right, 48000.0);
+        double expectedLeft = 0.0;
+        double expectedRight = 0.0;
+        double gainSum = 0.0;
+        for (int slot = 0; slot < MAX_FX_SLOTS; ++slot) {
+            const double offset = (slot + 1) * 0.1;
+            expectedLeft += offset * gains[static_cast<size_t>(slot)];
+            expectedRight -= offset * gains[static_cast<size_t>(slot)];
+            gainSum += gains[static_cast<size_t>(slot)];
+        }
+        MFX_CHECK_NEAR(left, expectedLeft / gainSum, 1.0e-6);
+        MFX_CHECK_NEAR(right, expectedRight / gainSum, 1.0e-6);
+    });
+}
+
+void testMasterControls() {
+    mfx_test::runCase("engine/master enable and mix", [] {
+        FxEngine engine;
+        int calls = 0;
+        engine.setSlotProcessor(0, new AffineProcessor(1.0f, 1.0f, 1.0f, -1.0f, &calls));
+        engine.setMasterMix(0.0f);
+        float left = 0.25f;
+        float right = -0.75f;
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.25, 0.0);
+        MFX_CHECK_NEAR(right, -0.75, 0.0);
+
+        engine.setMasterMix(0.25f);
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.5, 1.0e-6);
+        MFX_CHECK_NEAR(right, -1.0, 1.0e-6);
+        MFX_CHECK(calls == 2);
+
+        engine.setMasterEnabled(false);
+        engine.process(left, right, 48000.0);
+        MFX_CHECK_NEAR(left, 0.5, 0.0);
+        MFX_CHECK_NEAR(right, -1.0, 0.0);
+        MFX_CHECK(calls == 2);
+        MFX_CHECK(!engine.masterEnabled());
+        MFX_CHECK_NEAR(engine.masterMix(), 0.25, 0.0);
+    });
+}
+
+void testSlotLifetimeResetAndInvalidIndices() {
+    mfx_test::runCase("engine/slot replacement and reset", [] {
+        int destructions = 0;
+        int resets = 0;
+        {
+            FxEngine engine;
+            engine.setSlotProcessor(0, new AffineProcessor(1.0f, 1.0f, 0.0f, 0.0f,
+                                                             nullptr, &resets, &destructions));
+            engine.setSlotProcessor(0, new AffineProcessor(1.0f, 1.0f, 0.0f, 0.0f,
+                                                             nullptr, &resets, &destructions));
+            MFX_CHECK(destructions == 1);
+            engine.reset();
+            MFX_CHECK(resets == 1);
+            auto invalid = std::make_unique<AffineProcessor>(1.0f, 1.0f, 0.0f, 0.0f);
+            engine.setSlotProcessor(-1, invalid.get());
+            engine.setSlotProcessor(MAX_FX_SLOTS, invalid.get());
+            engine.setSlotEnabled(-1, true);
+            engine.setSlotEnabled(MAX_FX_SLOTS, true);
+            engine.setSlotBypassed(-1, true);
+            engine.setSlotBypassed(MAX_FX_SLOTS, true);
+            engine.setSlotParam(-1, 0, 1.0f);
+            engine.setSlotParam(MAX_FX_SLOTS, 0, 1.0f);
+            std::array<float, MAX_FX_PARAMS> values{};
+            values.fill(0.75f);
+            engine.getSlotParams(-1, values.data(), MAX_FX_PARAMS);
+            MFX_CHECK_NEAR(values[0], 0.75, 0.0);
+            engine.setBusGain(-1, 0.0f);
+            engine.setBusGain(MAX_FX_SLOTS, 0.0f);
+        }
+        MFX_CHECK(destructions == 2);
+    });
+}
+
+void testNormalizedParametersAndEngineState() {
+    for (int type = 1; type < NUM_FX_TYPES; ++type) {
+        mfx_test::runCase(effectCaseName(type, "normalized engine state").c_str(), [type] {
+            const auto descriptor = FxProcessor::getDescriptor(type);
+            for (int index = 0; index < descriptor.numParams; ++index) {
+                const auto& parameter = descriptor.params[index];
+                const float span = parameter.maxValue - parameter.minValue;
+                const float tolerance = std::max(1.0e-5f, std::abs(span) * 1.0e-5f);
+                MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 0.0f), parameter.minValue, tolerance);
+                MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 1.0f), parameter.maxValue, tolerance);
+                MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, -0.5f), parameter.minValue, tolerance);
+                MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, 1.5f), parameter.maxValue, tolerance);
+                const float normalized = FxProcessor::unmapNormalized(type, index, parameter.defaultValue);
+                MFX_CHECK_NEAR(FxProcessor::mapNormalized(type, index, normalized), parameter.defaultValue, tolerance);
+                MFX_CHECK_NEAR(FxProcessor::unmapNormalized(type, index,
+                    FxProcessor::mapNormalized(type, index, 0.37f)), 0.37f, 1.0e-5);
+            }
+
+            FxEngine engine;
+            auto processor = createProcessor(type);
+            MFX_CHECK(processor != nullptr);
+            if (!processor) return;
+            engine.setSlotProcessor(0, processor.release());
+            engine.setSlotEnabled(0, true);
+            std::array<float, MAX_FX_PARAMS> saved{};
+            for (int index = 0; index < descriptor.numParams; ++index) {
+                const float normalized = FxProcessor::unmapNormalized(type, index,
+                                                                      descriptor.params[index].defaultValue);
+                engine.setSlotParamNormalized(0, type, index, normalized);
+            }
+            engine.getSlotParams(0, saved.data(), MAX_FX_PARAMS);
+            for (int index = 0; index < descriptor.numParams; ++index) {
+                const float span = descriptor.params[index].maxValue - descriptor.params[index].minValue;
+                MFX_CHECK_NEAR(saved[static_cast<size_t>(index)], descriptor.params[index].defaultValue,
+                               std::max(1.0e-5f, std::abs(span) * 1.0e-5f));
+            }
+
+            auto reference = createProcessor(type);
+            MFX_CHECK(reference != nullptr);
+            if (!reference) return;
+            for (int index = 0; index < descriptor.numParams; ++index) {
+                engine.setSlotParam(0, index, index % 2 == 0
+                    ? descriptor.params[index].minValue : descriptor.params[index].maxValue);
+            }
+            for (int index = 0; index < descriptor.numParams; ++index) {
+                engine.setSlotParam(0, index, saved[static_cast<size_t>(index)]);
+                reference->setParam(index, saved[static_cast<size_t>(index)]);
+            }
+            engine.reset();
+            reference->reset();
+            engine.slot(0).processor->setSampleRate(48000.0);
+            reference->setSampleRate(48000.0);
+            const auto input = mfx_test::noise(256, 0.5f);
+            float difference = 0.0f;
+            std::srand(0x4d46);
+            std::vector<mfx_test::Stereo> referenceOutput;
+            for (auto sample : input) {
+                reference->process(sample.left, sample.right, 48000.0);
+                referenceOutput.push_back(sample);
+            }
+            std::srand(0x4d46);
+            for (size_t index = 0; index < input.size(); ++index) {
+                auto sample = input[index];
+                engine.process(sample.left, sample.right, 48000.0);
+                difference = std::max({difference,
+                                       std::abs(sample.left - referenceOutput[index].left),
+                                       std::abs(sample.right - referenceOutput[index].right)});
+            }
+            MFX_CHECK_NEAR(difference, 0.0, 1.0e-6);
+            MFX_CHECK(engine.activeSlotCount() == 1);
+            engine.setSlotEnabled(0, false);
+            engine.setSlotBypassed(0, true);
+            MFX_CHECK(engine.activeSlotCount() == 1);
+        });
+    }
+}
+
 } // namespace
 
 int main() {
@@ -510,5 +826,12 @@ int main() {
     testZeroMix();
     testMonoSymmetry();
     testLinearUnityUtilities();
+    testEmptyDisabledAndBypassedSlots();
+    testSeriesOrdering();
+    testParallelMfxRouting();
+    testParallelFullRouting();
+    testMasterControls();
+    testSlotLifetimeResetAndInvalidIndices();
+    testNormalizedParametersAndEngineState();
     return mfx_test::finish();
 }
