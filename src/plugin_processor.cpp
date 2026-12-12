@@ -341,8 +341,10 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         waveformDisplay_->pushSamples(left, right, buffer.getNumSamples());
     }
 
-    // Phrase sampler mix-in
-    if (phraseSample.playing.load(std::memory_order_acquire))
+    // Phrase sampler mix-in. The editor swaps the buffer under phraseSample.lock;
+    // if it holds the lock right now, skip the phrase for this block.
+    const juce::SpinLock::ScopedTryLockType phraseLock(phraseSample.lock);
+    if (phraseLock.isLocked() && phraseSample.playing.load(std::memory_order_acquire))
     {
         int pos = phraseSample.playPosition.load(std::memory_order_relaxed);
         int numBufSamples = phraseSample.getNumSamples();

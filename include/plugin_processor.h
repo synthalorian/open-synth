@@ -64,8 +64,11 @@ public:
         std::atomic<int> playPosition{0};
         std::atomic<bool> playing{false};
         std::atomic<bool> looping{false};
-        float volume = 0.8f;
+        std::atomic<float> volume{0.8f};
         double sampleRate = 48000.0;
+        // Held by the message thread while it swaps in a new buffer. The audio
+        // thread only try-locks it and skips the phrase mix for that block.
+        juce::SpinLock lock;
 
         void stop() { playing.store(false, std::memory_order_release); playPosition.store(0, std::memory_order_release); }
         void start() { playPosition.store(0, std::memory_order_release); playing.store(true, std::memory_order_release); }
