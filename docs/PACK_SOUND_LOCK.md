@@ -1,0 +1,66 @@
+# Pack sound lock
+
+`pack_sound_lock` (`tests/pack_sound_lock.cpp`) renders every preset of the paid preset
+packs (Neon Noir, Deep Space Drift, Sunrise Drive) and fails if one no longer sounds like
+the preview that ships with it. Run it before any change to the engine, the effects, the
+parameter layout or the user-preset loader is released.
+
+The packs are not in this repository, so the lock is not part of `ctest` or CI. It runs
+on a machine that has them.
+
+## What it needs
+
+One folder per pack, each holding:
+
+| File | From |
+|---|---|
+| `user_presets.json` | the pack zip |
+| `previews/*.ogg` | the pack zip |
+| `preview_manifest.json` | the pack's source folder (the note phrase of each preview) |
+
+```bash
+cmake --build build --config Release --target pack_sound_lock
+./build/pack_sound_lock --expect 96 --results /tmp/packs.tsv /path/neon-noir /path/deep-space /path/sunrise-drive
+# or: OPEN_SYNTH_PACKS=/path/with/one/subfolder/per/pack ./build/pack_sound_lock --expect 96
+```
+
+Exit code: `0` every preset matches, `1` at least one moved (or the count differs from
+`--expect`), `2` usage error or no packs found. Every preset that is not a clean match is
+printed; `--results` writes a row per preset; `--keep-renders <dir>` keeps the rendered
+WAVs for listening.
+
+## Render protocol
+
+The same steps the previews were made with: a fresh `OpenSynthProcessor` per preset, the
+preset loaded through `UserPreset::fromJSON` and `UserPresetManager::loadPreset`, then
+`prepareToPlay` at 48 kHz with 512-frame blocks, the manifest's notes on MIDI channel 1,
+a 50 ms fade-out and peak normalisation to -1 dBFS. `std::srand(1)` runs before each
+preset.
+
+## What counts as a match
+
+The previews are Ogg Vorbis, so the comparison cannot be bit-exact. Three scores are
+taken after both sides are peak-normalised:
+
+| Score | Meaning | Limit | Same audio through Ogg q5 scores |
+|---|---|---|---|
+| spectrum | mean difference of the log spectrograms, bins within 60 dB of the peak | at most 2.5 dB | up to 2.3 dB |
+| envelope | correlation of the 20 ms level curves | at least 0.995 | 0.999 or better |
+| waveform | best waveform correlation within 10 ms, first 4 s | at least 0.97 | 0.975 or better |
+
+## Reference version
+
+The shipped previews match the **2.2.0** engine: 94 of 96 presets pass there. Later code
+changed the sound of most presets (the click and aliasing fixes in 2.3.0, the effect
+parameter mapping after it), so the lock fails on those versions until pack presets are
+played with 2.2.0 behaviour again.
+
+## Exceptions
+
+Listed in `kExceptions` in the source. Each one is a debt, not a pass.
+
+- `sd-radio-sun` uses the noise oscillator. Its waveform is random, so only the envelope
+  is checked.
+- `ds-glass-orbit` and `sd-glass-horizon` use the vibraphone model and matched their
+  previews on no version tested (2.2.0, 2.3.0, master). They are printed as `KNOWN` on
+  every run, and the lock fails if one starts matching, so its entry gets removed.

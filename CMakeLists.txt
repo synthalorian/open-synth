@@ -485,6 +485,25 @@ target_compile_definitions(preset_render_gate PRIVATE
     JUCE_USE_CURL=0
 )
 
+# ── Pack sound lock (paid preset packs vs their shipped previews) ───────────
+# Not in ctest: the packs are not in this repository. See docs/PACK_SOUND_LOCK.md.
+add_executable(pack_sound_lock
+    tests/pack_sound_lock.cpp
+)
+target_include_directories(pack_sound_lock PRIVATE src dsp include)
+target_link_libraries(pack_sound_lock PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_dsp
+)
+target_compile_definitions(pack_sound_lock PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_USE_OGGVORBIS=1
+)
+
 # ── Offline demo renderer (headless) ─────────────────────────────────────────
 add_executable(demo_render
     tools/demo_render.cpp
