@@ -1,4 +1,5 @@
 #include "user_preset_manager.h"
+#include "engine_mode.h"
 
 namespace opensynth {
 
@@ -15,6 +16,8 @@ juce::var UserPreset::toJSON() const
 
     obj->setProperty("parameters", parameterValues);
     obj->setProperty("creationTime", creationTime.toMilliseconds());
+    if (engine.isNotEmpty())
+        obj->setProperty("engine", engine);
 
     return juce::var(obj);
 }
@@ -36,6 +39,7 @@ std::optional<UserPreset> UserPreset::fromJSON(const juce::var& json)
 
     preset.parameterValues = json.getProperty("parameters", {});
     preset.creationTime = juce::Time(json.getProperty("creationTime", juce::int64(0)));
+    preset.engine = json.getProperty("engine", "").toString();
 
     return preset;
 }
@@ -169,6 +173,11 @@ bool UserPresetManager::savePreset(const juce::String& name, const juce::String&
 
     // Capture all parameter values, keyed by stable parameter ID
     preset.parameterValues = captureParameters(apvts.processor.getParameters());
+    // A preset is saved for the engine it was heard on.
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+        preset.engine = engineModeName(host->getEngineMode());
+    else
+        preset.engine = engineModeName(EngineMode::Modern);
 
     auto presets = getUserPresets();
 
@@ -195,6 +204,9 @@ bool UserPresetManager::loadPreset(const UserPreset& preset, juce::AudioProcesso
 {
     if (!preset.parameterValues.isObject())
         return false;
+
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+        host->setEngineMode(engineModeFromName(preset.engine));
 
     return applyParameters(preset.parameterValues, apvts.processor.getParameters()) >= 0;
 }

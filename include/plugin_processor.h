@@ -3,13 +3,24 @@
 #include <juce_dsp/juce_dsp.h>
 #include "synth_engine_wrapper.h"
 #include "waveform_display.h"
+#include "engine_mode.h"
+#include <atomic>
+#include <memory>
+
+namespace opensynth_classic220 { class SynthEngineWrapper; }
 
 namespace opensynth {
 
-class OpenSynthProcessor : public juce::AudioProcessor {
+class OpenSynthProcessor : public juce::AudioProcessor, public EngineModeHost {
 public:
     OpenSynthProcessor();
-    ~OpenSynthProcessor() override = default;
+    ~OpenSynthProcessor() override;
+
+    // Call from the message thread. Selecting Classic220 always starts from a
+    // fresh classic engine, so nothing of the previous patch (effects left
+    // switched on, held notes) carries into the next one.
+    void setEngineMode(EngineMode mode) override;
+    EngineMode getEngineMode() const override { return static_cast<EngineMode>(engineMode_.load(std::memory_order_acquire)); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -80,6 +91,22 @@ private:
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;
+
+    // Frozen 2.2.0 engine. Replaced as a whole from the message thread; the
+    // audio thread only try-locks and plays silence for a block that collides.
+    std::unique_ptr<opensynth_classic220::SynthEngineWrapper> classic_;
+    juce::SpinLock classicLock_;
+    std::atomic<int> engineMode_{0};
+    std::atomic<bool> modernNeedsNotesOff_{false};
+    std::atomic<bool> limiterNeedsReset_{false};
+    double preparedSampleRate_ = 0.0;
+    int preparedBlockSize_ = 0;
+    void rebuildClassicEngine();
+
+    // Raw parameter values, looked up once.
+    struct Params;
+    std::unique_ptr<Params> params_;
+    template <typename Wrapper> void pushCommonParameters(Wrapper& w);
 
     juce::dsp::Limiter<float> outputLimiter_;
     bool limiterEnabled_ = true;

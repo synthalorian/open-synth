@@ -52,8 +52,20 @@ taken after both sides are peak-normalised:
 
 The shipped previews match the **2.2.0** engine: 94 of 96 presets pass there. Later code
 changed the sound of most presets (the click and aliasing fixes in 2.3.0, the effect
-parameter mapping after it), so the lock fails on those versions until pack presets are
-played with 2.2.0 behaviour again.
+parameter mapping after it).
+
+So the 2.2.0 engine is kept, frozen, in `classic220/` and the plugin has two engine modes
+(`include/engine_mode.h`):
+
+| A patch is played on | when |
+|---|---|
+| the classic 2.2.0 engine | a preset or host state has no `engine` stamp (everything written by 2.3.0 or older, including the packs), or is stamped `classic220` |
+| the current engine | a fresh instance, factory presets, anything stamped `modern` |
+
+Saving a preset or a project stamps it with the engine it was heard on. Loading a classic
+preset always starts from a clean engine, so an effect left on by the preset before it
+cannot colour the next one. `tests/engine_mode_test.cpp` covers these rules; this lock
+covers the sound.
 
 ## Exceptions
 

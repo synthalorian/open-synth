@@ -189,9 +189,15 @@ set(DSP_SOURCES
     dsp/fx_spectral_freeze.cpp
 )
 
+# Frozen 2.2.0 sound engine (namespace opensynth_classic220). Plays presets
+# and host states that carry no engine stamp, so the preset packs keep
+# sounding like their previews. Do not edit these files: see classic220/README.md.
+file(GLOB CLASSIC220_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/classic220/*.cpp)
+
 target_sources(OpenSynth PRIVATE 
     ${OPENSYNTH_SOURCES}
     ${DSP_SOURCES}
+    ${CLASSIC220_SOURCES}
 )
 
 target_include_directories(OpenSynth PRIVATE 
@@ -485,6 +491,21 @@ target_compile_definitions(preset_render_gate PRIVATE
     JUCE_USE_CURL=0
 )
 
+# ── Engine mode (classic 2.2.0 engine vs current engine) ────────────────────
+add_executable(engine_mode_test
+    tests/engine_mode_test.cpp
+)
+target_include_directories(engine_mode_test PRIVATE src dsp include)
+target_link_libraries(engine_mode_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+)
+target_compile_definitions(engine_mode_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
 # ── Pack sound lock (paid preset packs vs their shipped previews) ───────────
 # Not in ctest: the packs are not in this repository. See docs/PACK_SOUND_LOCK.md.
 add_executable(pack_sound_lock
@@ -556,7 +577,7 @@ target_link_libraries(pulse_width_test PRIVATE
 target_compile_definitions(pulse_width_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 enable_testing()
-foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test)
+foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test)
     add_test(NAME ${test_target} COMMAND ${test_target})
     set_tests_properties(${test_target} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 180)

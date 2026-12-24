@@ -1,5 +1,6 @@
 #include "preset_data.h"
 #include "synth_engine_wrapper.h"
+#include "engine_mode.h"
 #include "synth_engine.h"
 #include "sample_player.h"
 #include <juce_core/juce_core.h>
@@ -201,6 +202,10 @@ void configureSamplePlayerForPreset(const PresetData& p, SynthEngineWrapper& syn
 
 void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState& apvts)
 {
+    // Factory presets are voiced for the current engine.
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+        host->setEngineMode(EngineMode::Modern);
+
     auto setFloat = [&](const juce::String& id, float v) {
         if (auto* param = apvts.getParameter(id))
             param->setValueNotifyingHost(param->convertTo0to1(v));
