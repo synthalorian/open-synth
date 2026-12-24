@@ -14,6 +14,11 @@ struct UserPreset {
     // existed (2.3.0 and older, including the preset packs): those play on
     // the classic engine.
     juce::String engine;
+    // Sample source the preset was saved with ("factory:<id>", "file:<path>"),
+    // empty when it has none or predates the field.
+    juce::String sample;
+    // True when the preset should play on the classic engine.
+    bool usesClassicEngine() const;
 
     juce::var toJSON() const;
     static std::optional<UserPreset> fromJSON(const juce::var& json);
@@ -33,6 +38,7 @@ public:
     // Load a user preset into APVTS. Also selects the sound engine the
     // preset was made for when the processor supports it.
     bool loadPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts);
+    static bool applyPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts);
 
     // Delete a user preset by name
     bool deletePreset(const juce::String& name);

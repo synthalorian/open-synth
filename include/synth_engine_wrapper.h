@@ -7,6 +7,7 @@
 namespace opensynth {
 class SynthEngine;
 class FxProcessor;
+class SamplePlayer;
 }
 
 namespace opensynth {
@@ -21,6 +22,10 @@ public:
     void prepare(double sampleRate, int maxBlockSize);
     void render(juce::AudioBuffer<float>& output, const juce::MidiBuffer& midi);
     void reset();
+
+    // Put a sample player (or none) into the engine and get the previous one
+    // back. The caller must keep the audio thread out while this runs.
+    std::unique_ptr<SamplePlayer> swapSamplePlayer(std::unique_ptr<SamplePlayer> player);
 
     // Parameter setters (called from editor -> processor -> here)
     void setOsc1Waveform(int w);
@@ -93,14 +98,11 @@ public:
     // Engine access (for sample player configuration)
     SynthEngine* getEngine() const { return engine_.get(); }
 
-    // Oscilloscope: get the last rendered interleaved buffer (left + right mixed)
-    std::vector<float> getLastAudioBuffer() const;
-
 private:
     std::unique_ptr<SynthEngine> engine_;
     std::vector<float> tempBuffer_;
-    std::vector<float> scopeBuffer_; // copy for thread-safe UI read
-    mutable juce::CriticalSection scopeLock_;
+    bool fxSlotEnabled_[4] = {false, false, false, false}; // index 1-3
+    void handleMidi(const juce::MidiMessage& message);
     double sampleRate_ = 48000.0;
     int blockSize_ = 512;
 };

@@ -2,6 +2,7 @@
 #include "plugin_editor.h"
 #include "synth_engine.h"
 #include "sample_player.h"
+#include "preset_data.h"
 #include "../classic220/synth_engine_wrapper.h"
 
 namespace opensynth {
@@ -269,7 +270,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createPa
 
 void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    synth_.prepare(sampleRate, samplesPerBlock);
+    {
+        const juce::SpinLock::ScopedLockType lock(modernLock_);
+        synth_.prepare(sampleRate, samplesPerBlock);
+    }
+    uiMidiBuffer_.ensureSize(2048);
+    {
+        const juce::SpinLock::ScopedLockType lock(scopeLock_);
+        scopeBuffer_.assign(static_cast<size_t>(std::max(1, samplesPerBlock)) * 2, 0.0f);
+        scopeFrames_ = 0;
+    }
     preparedSampleRate_ = sampleRate;
     preparedBlockSize_ = samplesPerBlock;
     // A classic engine always starts as 2.2.0 did: created at prepare time.
@@ -362,6 +372,32 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     w.setMpeBendRange(*p.mpeBendRange);
 }
 
+void OpenSynthProcessor::updateMeters(const juce::AudioBuffer<float>& buffer, int voices, float cpu)
+{
+    meterVoices_.store(voices, std::memory_order_relaxed);
+    meterCpu_.store(cpu, std::memory_order_relaxed);
+
+    // Never wait for the window: skip this block's picture instead.
+    const juce::SpinLock::ScopedTryLockType lock(scopeLock_);
+    if (!lock.isLocked() || buffer.getNumChannels() == 0)
+        return;
+    const int frames = std::min(buffer.getNumSamples(), static_cast<int>(scopeBuffer_.size() / 2));
+    const float* left = buffer.getReadPointer(0);
+    const float* right = buffer.getReadPointer(buffer.getNumChannels() > 1 ? 1 : 0);
+    for (int i = 0; i < frames; ++i)
+    {
+        scopeBuffer_[static_cast<size_t>(i) * 2] = left[i];
+        scopeBuffer_[static_cast<size_t>(i) * 2 + 1] = right[i];
+    }
+    scopeFrames_ = frames;
+}
+
+std::vector<float> OpenSynthProcessor::getScopeBuffer() const
+{
+    const juce::SpinLock::ScopedLockType lock(scopeLock_);
+    return std::vector<float>(scopeBuffer_.begin(), scopeBuffer_.begin() + scopeFrames_ * 2);
+}
+
 void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -374,8 +410,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Merge UI-injected MIDI (from on-screen keyboard) into host MIDI buffer
     {
-        juce::ScopedLock lock(midiLock_);
-        if (!uiMidiBuffer_.isEmpty())
+        const juce::SpinLock::ScopedTryLockType lock(midiLock_);
+        if (lock.isLocked() && !uiMidiBuffer_.isEmpty())
         {
             midiMessages.addEvents(uiMidiBuffer_, 0, buffer.getNumSamples(), 0);
             uiMidiBuffer_.clear();
@@ -391,6 +427,7 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         {
             pushCommonParameters(*classic_);
             classic_->render(buffer, midiMessages);
+            updateMeters(buffer, classic_->getActiveVoiceCount(), classic_->getCpuLoad());
         }
         else
         {
@@ -399,27 +436,36 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     else
     {
-        if (modernNeedsNotesOff_.exchange(false, std::memory_order_acq_rel))
-            if (auto* engine = synth_.getEngine())
-                engine->allNotesOff();
-
-        synth_.setOsc1PulseWidth(*params_->osc1PulseWidth);
-        synth_.setOsc2PulseWidth(*params_->osc2PulseWidth);
-        pushCommonParameters(synth_);
-
-        // Sample player mix + envelope
-        if (auto* engine = synth_.getEngine())
+        const juce::SpinLock::ScopedTryLockType lock(modernLock_);
+        if (lock.isLocked())
         {
-            if (auto* sp = engine->getSamplePlayer()) {
-                sp->setMixLevel(*params_->sampleMix);
-                sp->setAttack(*params_->sampleAttack);
-                sp->setDecay(*params_->sampleDecay);
-                sp->setSustain(*params_->sampleSustain);
-                sp->setRelease(*params_->sampleRelease);
-            }
-        }
+            if (modernNeedsNotesOff_.exchange(false, std::memory_order_acq_rel))
+                if (auto* engine = synth_.getEngine())
+                    engine->allNotesOff();
 
-        synth_.render(buffer, midiMessages);
+            synth_.setOsc1PulseWidth(*params_->osc1PulseWidth);
+            synth_.setOsc2PulseWidth(*params_->osc2PulseWidth);
+            pushCommonParameters(synth_);
+
+            // Sample player mix + envelope
+            if (auto* engine = synth_.getEngine())
+            {
+                if (auto* sp = engine->getSamplePlayer()) {
+                    sp->setMixLevel(*params_->sampleMix);
+                    sp->setAttack(*params_->sampleAttack);
+                    sp->setDecay(*params_->sampleDecay);
+                    sp->setSustain(*params_->sampleSustain);
+                    sp->setRelease(*params_->sampleRelease);
+                }
+            }
+
+            synth_.render(buffer, midiMessages);
+            updateMeters(buffer, synth_.getActiveVoiceCount(), synth_.getCpuLoad());
+        }
+        else
+        {
+            buffer.clear(); // the sample set is being swapped: one silent block
+        }
     }
 
     // Output limiter
@@ -433,7 +479,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     // Push to waveform scope (lock-free, safe from audio thread)
-    if (waveformDisplay_ && totalNumOutputChannels >= 2)
+    const juce::SpinLock::ScopedTryLockType waveformLock(waveformLock_);
+    if (waveformLock.isLocked() && waveformDisplay_ != nullptr && totalNumOutputChannels >= 2)
     {
         auto* left  = buffer.getReadPointer(0);
         auto* right = buffer.getReadPointer(1);
@@ -508,7 +555,7 @@ void OpenSynthProcessor::handleMidiCC(int ccNumber, float value)
 
 void OpenSynthProcessor::injectMidiMessage(const juce::MidiMessage& msg)
 {
-    juce::ScopedLock lock(midiLock_);
+    const juce::SpinLock::ScopedLockType lock(midiLock_);
     uiMidiBuffer_.addEvent(msg, 0);
 }
 
@@ -522,6 +569,11 @@ void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts_.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     xml->setAttribute("engine", engineModeName(getEngineMode()));
+    xml->setAttribute("patchKind", patch_.kind == PatchInfo::Kind::Factory ? "factory"
+                                 : patch_.kind == PatchInfo::Kind::User ? "user" : "none");
+    xml->setAttribute("patchId", patch_.id);
+    xml->setAttribute("patchName", patch_.name);
+    xml->setAttribute("sample", patch_.sample);
     copyXmlToBinary(*xml, destData);
 }
 
@@ -543,16 +595,162 @@ static juce::ValueTree presetStateWithPulseWidthDefaults(const juce::XmlElement&
     return state;
 }
 
+// States saved before the engine stamp existed (2.3.0 and older) play on the
+// classic engine, unless they use the sample layer, which only the current
+// engine has. Same rule as UserPreset::usesClassicEngine().
+static EngineMode engineModeForState(const juce::XmlElement& xml)
+{
+    if (xml.hasAttribute("engine"))
+        return engineModeFromName(xml.getStringAttribute("engine"));
+    const auto* mix = xml.getChildByAttribute("id", "sampleMix");
+    return mix != nullptr && mix->getDoubleAttribute("value") > 0.0 ? EngineMode::Modern
+                                                                     : EngineMode::Classic220;
+}
+
 void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
-    if (xmlState != nullptr)
-        if (xmlState->hasTagName(apvts_.state.getType()))
-        {
-            // States saved before the engine stamp existed (2.3.0 and older) play on the classic engine.
-            setEngineMode(engineModeFromName(xmlState->getStringAttribute("engine")));
-            apvts_.replaceState(presetStateWithPulseWidthDefaults(*xmlState));
-        }
+    if (xmlState == nullptr || !xmlState->hasTagName(apvts_.state.getType()))
+        return;
+
+    setEngineMode(engineModeForState(*xmlState));
+
+    PatchInfo patch;
+    const auto kind = xmlState->getStringAttribute("patchKind");
+    patch.kind = kind == "factory" ? PatchInfo::Kind::Factory
+               : kind == "user" ? PatchInfo::Kind::User : PatchInfo::Kind::None;
+    patch.id = xmlState->getStringAttribute("patchId");
+    patch.name = xmlState->getStringAttribute("patchName");
+    const auto sample = xmlState->getStringAttribute("sample");
+
+    // The stamps describe the patch, they are not parameters.
+    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample"})
+        xmlState->removeAttribute(attribute);
+    apvts_.replaceState(presetStateWithPulseWidthDefaults(*xmlState));
+
+    // The sample set belongs to the patch: load what the state was saved with.
+    restoreSample(sample);
+    patch.sample = patch_.sample;
+    patch_ = patch;
+    hasPatch_ = true;
+}
+
+// ── Patch ───────────────────────────────────────────────────────────────────
+OpenSynthProcessor::PatchInfo OpenSynthProcessor::getPatchInfo() const { return patch_; }
+
+juce::String OpenSynthProcessor::getSampleSource() const { return patch_.sample; }
+
+void OpenSynthProcessor::setSamplePlayer(std::unique_ptr<SamplePlayer> player, const juce::String& source)
+{
+    {
+        const juce::SpinLock::ScopedLockType lock(modernLock_);
+        player = synth_.swapSamplePlayer(std::move(player));
+    }
+    // the previous player (now in `player`) is freed here, outside the lock
+    patch_.sample = source;
+    sampleMissing_ = false;
+}
+
+void OpenSynthProcessor::withSamplePlayerLocked(const std::function<void(SamplePlayer*)>& fn)
+{
+    const juce::SpinLock::ScopedLockType lock(modernLock_);
+    auto* engine = synth_.getEngine();
+    fn(engine != nullptr ? engine->getSamplePlayer() : nullptr);
+}
+
+void OpenSynthProcessor::restoreSample(const juce::String& source)
+{
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+
+    std::unique_ptr<SamplePlayer> player;
+    if (source.startsWith("factory:"))
+    {
+        if (const auto* preset = getFactoryPreset(findFactoryPresetIndex(source.fromFirstOccurrenceOf("factory:", false, false))))
+            player = buildSamplePlayerForPreset(*preset, currentSampleRate());
+    }
+    else if (source.startsWith("file:"))
+    {
+        player = buildSamplePlayerForFile(juce::File(source.fromFirstOccurrenceOf("file:", false, false)), currentSampleRate());
+    }
+
+    const bool missing = source.isNotEmpty() && (player == nullptr || player->zoneCount() == 0);
+    setSamplePlayer(std::move(player), source);
+    sampleMissing_ = missing;
+}
+
+bool OpenSynthProcessor::loadFactoryPreset(int index)
+{
+    const auto* preset = getFactoryPreset(index);
+    if (preset == nullptr)
+        return false;
+
+    // Sets the engine mode to modern and all parameters; the audio thread
+    // picks the values up on its next block.
+    applyPresetToAPVTS(*preset, apvts_);
+
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+    auto player = buildSamplePlayerForPreset(*preset, currentSampleRate());
+    const bool hasSamples = player != nullptr;
+    setSamplePlayer(std::move(player), hasSamples ? "factory:" + juce::String(preset->id) : juce::String());
+    withSamplePlayerLocked([this, hasSamples](SamplePlayer* sp) {
+        sampleMissing_ = hasSamples && (sp == nullptr || sp->zoneCount() == 0);
+    });
+
+    patch_.kind = PatchInfo::Kind::Factory;
+    patch_.id = preset->id;
+    patch_.name = preset->name;
+    hasPatch_ = true;
+    return true;
+}
+
+bool OpenSynthProcessor::loadFactoryPresetById(const juce::String& id)
+{
+    return loadFactoryPreset(findFactoryPresetIndex(id));
+}
+
+bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
+{
+    if (!UserPresetManager::applyPreset(preset, apvts_))
+        return false;
+
+    if (preset.sample.isNotEmpty())
+    {
+        if (preset.sample != patch_.sample || sampleMissing_)
+            restoreSample(preset.sample);
+    }
+    else if (preset.engine.isNotEmpty())
+    {
+        // Saved by this version without samples.
+        setSamplePlayer(nullptr, {});
+    }
+    // else: a 2.3.0-or-older preset. It never said which samples it wants,
+    // so whatever is loaded stays, as it did then.
+
+    patch_.kind = PatchInfo::Kind::User;
+    patch_.id = {};
+    patch_.name = preset.name;
+    hasPatch_ = true;
+    return true;
+}
+
+bool OpenSynthProcessor::loadSampleFile(const juce::File& file)
+{
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+    auto player = buildSamplePlayerForFile(file, currentSampleRate());
+    if (player == nullptr)
+        return false;
+    setSamplePlayer(std::move(player), "file:" + file.getFullPathName());
+    return true;
+}
+
+void OpenSynthProcessor::clearSample()
+{
+    setSamplePlayer(nullptr, {});
+    if (auto* mix = apvts_.getParameter("sampleMix"))
+        mix->setValueNotifyingHost(0.0f);
 }
 
 juce::File OpenSynthProcessor::getUserPresetsDir() const
@@ -591,7 +789,7 @@ bool OpenSynthProcessor::loadUserPreset(const juce::String& name)
     auto xml = juce::XmlDocument::parse(file);
     if (xml != nullptr && xml->hasTagName(apvts_.state.getType()))
     {
-        setEngineMode(engineModeFromName(xml->getStringAttribute("engine")));
+        setEngineMode(engineModeForState(*xml));
         apvts_.replaceState(presetStateWithPulseWidthDefaults(*xml));
         return true;
     }

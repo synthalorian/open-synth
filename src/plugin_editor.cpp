@@ -1764,7 +1764,8 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
                                : juce::String("Import failed"));
     };
     presetBrowser_.onUserPresetSelected = [this](const UserPreset& preset) {
-        userPresetManager_.loadPreset(preset, processor_.getParameters());
+        processor_.applyUserPreset(preset);
+        samplePanel_.refresh();
         titleLabel_.setText(preset.name, juce::dontSendNotification);
         presetBrowser_.setCurrentPreset(-1, preset.name);
         presetBrowser_.setVisible(false);
@@ -1872,8 +1873,11 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     // Load persisted app state (setlist, favorites, last preset)
     loadAppState();
 
-    // Open default MIDI input device
-    openDefaultMidiInput();
+    // The standalone app listens to the first MIDI input itself. As a plugin
+    // the host delivers MIDI; grabbing a hardware port there would take it
+    // away from the host.
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+        openDefaultMidiInput();
 }
 
 void OpenSynthEditor::loadAppState()
@@ -1892,12 +1896,21 @@ void OpenSynthEditor::loadAppState()
             favorites_.assignPresetIndex(i, idx);
     }
 
-    // Load last preset
-    auto lastID = appStateManager_.loadLastPresetID();
-    if (lastID.isNotEmpty())
-        loadPresetByID(lastID);
+    // The patch belongs to the processor. Opening the window must not
+    // change it: only a brand-new instance, with nothing loaded or restored
+    // yet, gets the last used preset.
+    if (!processor_.hasPatch())
+    {
+        auto lastID = appStateManager_.loadLastPresetID();
+        if (lastID.isEmpty() || findFactoryPresetIndex(lastID) < 0)
+            loadPresetByIndex(0);
+        else
+            loadPresetByID(lastID);
+    }
     else
-        loadPresetByIndex(0);
+    {
+        showCurrentPatch();
+    }
 
     // Refresh user presets in browser
     presetBrowser_.refreshUserPresets();
@@ -1976,13 +1989,13 @@ void OpenSynthEditor::handleIncomingMidiMessage(juce::MidiInput* source, const j
 
 void OpenSynthEditor::timerCallback()
 {
-    int voices = processor_.getSynth().getActiveVoiceCount();
-    float cpu = processor_.getSynth().getCpuLoad() * 100.0f;
+    int voices = processor_.getActiveVoiceCount();
+    float cpu = processor_.getCpuLoad() * 100.0f;
     meters_.setVoiceCount(voices);
     meters_.setCpuLoad(cpu);
 
     // Push audio buffer to scope
-    auto buffer = processor_.getSynth().getLastAudioBuffer();
+    auto buffer = processor_.getScopeBuffer();
     if (!buffer.empty())
         scope_.pushBuffer(buffer, 2);
 
@@ -2034,23 +2047,30 @@ void OpenSynthEditor::loadPresetByIndex(int index)
 
 void OpenSynthEditor::loadPresetByID(const juce::String& id)
 {
-    // Find preset in full library
-    for (int i = 0; i < kNumFullPresets; ++i) {
-        if (juce::String(kFullPresets[i].id) == id) {
-            const auto& p = kFullPresets[i];
-            currentPresetIndex_ = i;
-            // Update title
-            titleLabel_.setText(p.name, juce::dontSendNotification);
-            presetBrowser_.setCurrentPreset(i, juce::String(p.name));
-            // Push to APVTS (UI updates automatically via attachments)
-            applyPresetToAPVTS(p, processor_.getParameters());
-            // Push to engine (immediate audio update)
-            applyPresetToEngine(p, processor_.getSynth());
-            // Configure sample player for acoustic presets
-            configureSamplePlayerForPreset(p, processor_.getSynth());
-            break;
-        }
+    // The processor loads the preset (parameters, engine, samples); the
+    // window only shows the result.
+    if (processor_.loadFactoryPresetById(id))
+        showCurrentPatch();
+}
+
+// Bring title, browser selection and sample panel in line with the processor's patch.
+void OpenSynthEditor::showCurrentPatch()
+{
+    const auto patch = processor_.getPatchInfo();
+    if (patch.kind == OpenSynthProcessor::PatchInfo::Kind::Factory)
+    {
+        const int index = findFactoryPresetIndex(patch.id);
+        if (index >= 0)
+            currentPresetIndex_ = index;
+        presetBrowser_.setCurrentPreset(index, patch.name);
     }
+    else if (patch.kind == OpenSynthProcessor::PatchInfo::Kind::User)
+    {
+        presetBrowser_.setCurrentPreset(-1, patch.name);
+    }
+    if (patch.name.isNotEmpty())
+        titleLabel_.setText(patch.name, juce::dontSendNotification);
+    samplePanel_.refresh();
 }
 
 void OpenSynthEditor::saveCurrentPreset()
@@ -2678,74 +2698,20 @@ void SamplePanel::browseForSample()
         auto file = chooser.getResult();
         if (file == juce::File())
             return;
-
-        auto* engine = processor_.getSynth().getEngine();
-        if (!engine)
-            return;
-
-        if (!engine->getSamplePlayer())
-        {
-            auto sp = std::make_unique<SamplePlayer>();
-            sp->prepare(engine->getSampleRate());
-            engine->setSamplePlayer(std::move(sp));
-        }
-
-        auto* player = engine->getSamplePlayer();
-        if (!player)
-            return;
-
-        if (file.getFileExtension() == ".json")
-        {
-            player->clear();
-            if (player->loadMultiSample(file.getFullPathName().toStdString()))
-            {
-                sampleNameLabel_.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
-                sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::text());
-                categoryLabel_.setText("Multi-sample", juce::dontSendNotification);
-            }
-            else
-            {
-                sampleNameLabel_.setText("Failed to load manifest", juce::dontSendNotification);
-                sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::danger());
-            }
-        }
-        else
-        {
-            player->clear();
-            if (player->loadSample(file.getFullPathName().toStdString(), 60, 0, 127))
-            {
-                sampleNameLabel_.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
-                sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::text());
-                categoryLabel_.setText("Single sample (C3 root)", juce::dontSendNotification);
-            }
-            else
-            {
-                sampleNameLabel_.setText("Failed to load sample", juce::dontSendNotification);
-                sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::danger());
-            }
-        }
-
-        rebuildZoneList();
+        loadFile(file);
     });
 }
 
 void SamplePanel::clearSample()
 {
-    auto* engine = processor_.getSynth().getEngine();
-    if (engine && engine->getSamplePlayer())
-    {
-        engine->getSamplePlayer()->clear();
-        engine->getSamplePlayer()->setMixLevel(0.0f);
-    }
-
-    sampleNameLabel_.setText("No sample loaded", juce::dontSendNotification);
-    sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
-    categoryLabel_.setText("", juce::dontSendNotification);
+    loadFailed_ = false;
+    processor_.clearSample();
     rebuildZoneList();
 }
 
 void SamplePanel::rebuildZoneList()
 {
+    updateSampleLabels();
     zoneLabels_.clear();
 
     auto* engine = processor_.getSynth().getEngine();
@@ -2850,51 +2816,60 @@ void SamplePanel::filesDropped(const juce::StringArray& files, int /*x*/, int /*
 
 void SamplePanel::loadFile(const juce::File& file)
 {
-    auto* engine = processor_.getSynth().getEngine();
-    if (!engine) return;
+    // The processor builds the new sample set aside and swaps it in, so the
+    // audio thread never sees a half-loaded one.
+    loadFailed_ = !processor_.loadSampleFile(file);
+    if (!loadFailed_)
+        if (auto* mix = processor_.getParameters().getParameter("sampleMix"))
+            if (mix->getValue() <= 0.0f)
+                mix->setValueNotifyingHost(mix->getDefaultValue() > 0.0f ? mix->getDefaultValue() : 0.8f);
+    rebuildZoneList();
+}
 
-    if (!engine->getSamplePlayer())
+// Name and kind of the loaded sample set, from the processor's patch.
+void SamplePanel::updateSampleLabels()
+{
+    const auto source = processor_.getSampleSource();
+    auto* engine = processor_.getSynth().getEngine();
+    auto* player = engine ? engine->getSamplePlayer() : nullptr;
+    const int zones = player ? player->zoneCount() : 0;
+
+    juce::String name, kind;
+    if (loadFailed_)
     {
-        auto sp = std::make_unique<SamplePlayer>();
-        sp->prepare(engine->getSampleRate());
-        engine->setSamplePlayer(std::move(sp));
+        name = "Could not load that file";
+    }
+    else if (source.startsWith("factory:"))
+    {
+        if (const auto* preset = getFactoryPreset(findFactoryPresetIndex(source.fromFirstOccurrenceOf("factory:", false, false))))
+            name = preset->name;
+        kind = "Factory sample set";
+    }
+    else if (source.startsWith("file:"))
+    {
+        const juce::File file(source.fromFirstOccurrenceOf("file:", false, false));
+        name = file.getFileNameWithoutExtension();
+        kind = file.hasFileExtension("json") ? "Multi-sample" : "Single sample (C3 root)";
+    }
+    else if (zones > 0)
+    {
+        name = "Sample set loaded";
     }
 
-    auto* player = engine->getSamplePlayer();
-    if (!player) return;
+    if (!loadFailed_ && processor_.isSampleMissing())
+        kind = "Samples not found on this computer";
 
-    if (file.getFileExtension() == ".json")
+    if (name.isEmpty())
     {
-        player->clear();
-        if (player->loadMultiSample(file.getFullPathName().toStdString()))
-        {
-            sampleNameLabel_.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
-            sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::text());
-            categoryLabel_.setText("Multi-sample", juce::dontSendNotification);
-        }
-        else
-        {
-            sampleNameLabel_.setText("Failed to load manifest", juce::dontSendNotification);
-            sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::danger());
-        }
+        sampleNameLabel_.setText("No sample loaded", juce::dontSendNotification);
+        sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
     }
     else
     {
-        player->clear();
-        if (player->loadSample(file.getFullPathName().toStdString(), 60, 0, 127))
-        {
-            sampleNameLabel_.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
-            sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::text());
-            categoryLabel_.setText("Single sample (C3 root)", juce::dontSendNotification);
-        }
-        else
-        {
-            sampleNameLabel_.setText("Failed to load sample", juce::dontSendNotification);
-            sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::danger());
-        }
+        sampleNameLabel_.setText(name, juce::dontSendNotification);
+        sampleNameLabel_.setColour(juce::Label::textColourId, loadFailed_ ? SynthColors::danger() : SynthColors::text());
     }
-
-    rebuildZoneList();
+    categoryLabel_.setText(kind, juce::dontSendNotification);
 }
 
 // ── Zone Editor ─────────────────────────────────────────────────────────────
@@ -2969,10 +2944,15 @@ ZoneEditor::ZoneEditor(OpenSynthProcessor& processor, std::function<void()> onCl
     deleteButton_.setColour(juce::TextButton::buttonColourId, SynthColors::danger());
     deleteButton_.setColour(juce::TextButton::textColourOffId, SynthColors::text());
     deleteButton_.onClick = [this]() {
-        auto* engine = processor_.getSynth().getEngine();
-        auto* player = engine ? engine->getSamplePlayer() : nullptr;
-        if (player && selectedZone_ >= 0 && selectedZone_ < player->zoneCount()) {
-            player->removeZone(selectedZone_);
+        bool removed = false;
+        processor_.withSamplePlayerLocked([this, &removed](SamplePlayer* player) {
+            if (player && selectedZone_ >= 0 && selectedZone_ < player->zoneCount()) {
+                player->allSoundOff(); // no voice may keep pointing at the zone
+                player->removeZone(selectedZone_);
+                removed = true;
+            }
+        });
+        if (removed) {
             selectedZone_ = -1;
             updateSlidersFromZone();
             repaint();
@@ -3033,18 +3013,17 @@ void ZoneEditor::updateSlidersFromZone()
 
 void ZoneEditor::applySlidersToZone()
 {
-    auto* engine = processor_.getSynth().getEngine();
-    auto* player = engine ? engine->getSamplePlayer() : nullptr;
-    if (!player || selectedZone_ < 0 || selectedZone_ >= player->zoneCount()) return;
+    processor_.withSamplePlayerLocked([this](SamplePlayer* player) {
+        if (!player || selectedZone_ < 0 || selectedZone_ >= player->zoneCount()) return;
 
-    auto& zones = player->getZones();
-    auto& zone = zones[selectedZone_];
-    zone->rootNote = static_cast<int>(rootNoteSlider_.getValue());
-    zone->minNote = static_cast<int>(minNoteSlider_.getValue());
-    zone->maxNote = static_cast<int>(maxNoteSlider_.getValue());
-    zone->minVelocity = static_cast<float>(minVelSlider_.getValue()) / 127.0f;
-    zone->maxVelocity = static_cast<float>(maxVelSlider_.getValue()) / 127.0f;
-    zone->loopEnabled = loopToggle_.getToggleState();
+        auto& zone = player->getZones()[static_cast<size_t>(selectedZone_)];
+        zone->rootNote = static_cast<int>(rootNoteSlider_.getValue());
+        zone->minNote = static_cast<int>(minNoteSlider_.getValue());
+        zone->maxNote = static_cast<int>(maxNoteSlider_.getValue());
+        zone->minVelocity = static_cast<float>(minVelSlider_.getValue()) / 127.0f;
+        zone->maxVelocity = static_cast<float>(maxVelSlider_.getValue()) / 127.0f;
+        zone->loopEnabled = loopToggle_.getToggleState();
+    });
     repaint();
 }
 

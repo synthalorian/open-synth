@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include <memory>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -194,5 +195,22 @@ void configureSamplePlayerForPreset(const PresetData& preset, SynthEngineWrapper
 
 // APVTS applier — updates all parameters in the value tree so the UI reflects the preset.
 void applyPresetToAPVTS(const PresetData& preset, juce::AudioProcessorValueTreeState& apvts);
+
+class SamplePlayer;
+
+// Build the sample player a factory preset needs, away from the audio
+// thread, ready to be swapped into the engine. Returns nullptr for presets
+// without a sample layer.
+std::unique_ptr<SamplePlayer> buildSamplePlayerForPreset(const PresetData& preset, double sampleRate);
+
+// Build a sample player from a user file: a .json multi-sample manifest or a
+// single audio file mapped across the keyboard with C3 as root. Returns
+// nullptr when the file cannot be loaded.
+std::unique_ptr<SamplePlayer> buildSamplePlayerForFile(const juce::File& file, double sampleRate);
+
+// Index into the factory library by preset id, or -1.
+int findFactoryPresetIndex(const juce::String& id);
+const PresetData* getFactoryPreset(int index);
+int getNumFactoryPresets();
 
 } // namespace opensynth

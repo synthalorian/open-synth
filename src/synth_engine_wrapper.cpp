@@ -4,6 +4,8 @@
 #include "fx_engine.h"
 #include "audio_buffer.h"
 #include "voice_allocator.h"
+#include "sample_player.h"
+#include <algorithm>
 #include <cstring>
 
 namespace opensynth {
@@ -13,138 +15,167 @@ SynthEngineWrapper::~SynthEngineWrapper() = default;
 
 void SynthEngineWrapper::prepare(double sampleRate, int maxBlockSize)
 {
+    maxBlockSize = std::max(1, maxBlockSize);
+    const bool formatChanged = engine_ != nullptr
+        && (sampleRate != sampleRate_ || maxBlockSize != blockSize_);
     sampleRate_ = sampleRate;
     blockSize_ = maxBlockSize;
     if (!engine_) {
         engine_ = std::make_unique<SynthEngine>(sampleRate, static_cast<uint32_t>(maxBlockSize));
+    } else if (formatChanged) {
+        // The engine fixes its sample rate and block size when it is built,
+        // so a new format needs a new engine. Everything it plays comes from
+        // the parameters again on the next block; only the loaded samples
+        // have to be carried over.
+        auto samples = engine_->takeSamplePlayer();
+        engine_ = std::make_unique<SynthEngine>(sampleRate, static_cast<uint32_t>(maxBlockSize));
+        if (samples) {
+            samples->allSoundOff();
+            samples->prepare(sampleRate);
+            engine_->setSamplePlayer(std::move(samples));
+        }
     } else {
-        // Re-initialize existing engine with new sample rate
         engine_->reset();
     }
-    tempBuffer_.resize(static_cast<size_t>(maxBlockSize * 2));
+    tempBuffer_.assign(static_cast<size_t>(maxBlockSize) * 2, 0.0f);
+}
+
+std::unique_ptr<SamplePlayer> SynthEngineWrapper::swapSamplePlayer(std::unique_ptr<SamplePlayer> player)
+{
+    if (!engine_) return player;
+    auto old = engine_->takeSamplePlayer();
+    engine_->setSamplePlayer(std::move(player));
+    return old;
+}
+
+void SynthEngineWrapper::handleMidi(const juce::MidiMessage& midiMsg)
+{
+    if (midiMsg.isNoteOn())
+    {
+        engine_->noteOn(midiMsg.getNoteNumber(), midiMsg.getFloatVelocity(), midiMsg.getChannel() - 1);
+    }
+    else if (midiMsg.isNoteOff())
+    {
+        engine_->noteOff(midiMsg.getNoteNumber(), midiMsg.getChannel() - 1);
+    }
+    else if (midiMsg.isAllSoundOff())
+    {
+        engine_->allSoundOff(midiMsg.getChannel() - 1);
+    }
+    else if (midiMsg.isAllNotesOff() || midiMsg.isResetAllControllers())
+    {
+        engine_->allNotesOff();
+    }
+    else if (midiMsg.isSustainPedalOn())
+    {
+        engine_->allocator().sustain(true);
+    }
+    else if (midiMsg.isSustainPedalOff())
+    {
+        engine_->allocator().sustain(false);
+    }
+    else if (midiMsg.isPitchWheel())
+    {
+        int channel = midiMsg.getChannel() - 1;
+        if (engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
+            // Per-note pitch bend in MPE mode
+            float semitones = engine_->mpeController().pitchWheelToSemitones(midiMsg.getPitchWheelValue());
+            // Find the voice on this channel and update its per-note pitch
+            for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
+                Voice* voice = engine_->allocator().voice(v);
+                if (voice->active && voice->mpe.mpeNoteChannel == channel) {
+                    voice->mpe.perNotePitchBend = semitones;
+                }
+            }
+        } else {
+            engine_->setPitchBend(midiMsg.getPitchWheelValue());
+        }
+    }
+    else if (midiMsg.isController())
+    {
+        int cc = midiMsg.getControllerNumber();
+        float value = midiMsg.getControllerValue() / 127.0f;
+        int channel = midiMsg.getChannel() - 1;
+        if (cc == 1)       // Modulation wheel
+            engine_->setModWheel(value);
+        else if (cc == 64) // Sustain pedal
+            engine_->allocator().sustain(value >= 0.5f);
+        else if (cc == 74 && engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
+            // MPE per-note slide (CC74)
+            for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
+                Voice* voice = engine_->allocator().voice(v);
+                if (voice->active && voice->mpe.mpeNoteChannel == channel) {
+                    voice->mpe.perNoteSlide = value;
+                }
+            }
+        }
+    }
+    else if (midiMsg.isChannelPressure())
+    {
+        int channel = midiMsg.getChannel() - 1;
+        float pressure = midiMsg.getChannelPressureValue() / 127.0f;
+        if (engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
+            // MPE per-note pressure
+            for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
+                Voice* voice = engine_->allocator().voice(v);
+                if (voice->active && voice->mpe.mpeNoteChannel == channel) {
+                    voice->mpe.perNotePressure = pressure;
+                }
+            }
+        } else {
+            engine_->setAftertouch(pressure);
+        }
+    }
+    else if (midiMsg.isAftertouch())
+    {
+        engine_->setPolyAftertouch(midiMsg.getNoteNumber(), midiMsg.getAfterTouchValue() / 127.0f);
+    }
 }
 
 void SynthEngineWrapper::render(juce::AudioBuffer<float>& output, const juce::MidiBuffer& midi)
 {
     if (!engine_) return;
 
-    // Process MIDI
-    for (const auto& msg : midi)
+    const int numSamples = output.getNumSamples();
+    const int numChannels = std::min(output.getNumChannels(), 2);
+
+    // Render [from, to) in pieces the engine was sized for.
+    auto renderSpan = [&](int from, int to)
     {
-        auto midiMsg = msg.getMessage();
-        if (midiMsg.isNoteOn())
+        while (from < to)
         {
-            engine_->noteOn(midiMsg.getNoteNumber(), midiMsg.getFloatVelocity(), midiMsg.getChannel() - 1);
-        }
-        else if (midiMsg.isNoteOff())
-        {
-            engine_->noteOff(midiMsg.getNoteNumber(), midiMsg.getChannel() - 1);
-        }
-        else if (midiMsg.isAllSoundOff())
-        {
-            engine_->allSoundOff(midiMsg.getChannel() - 1);
-        }
-        else if (midiMsg.isAllNotesOff() || midiMsg.isResetAllControllers())
-        {
-            engine_->allNotesOff();
-        }
-        else if (midiMsg.isSustainPedalOn())
-        {
-            engine_->allocator().sustain(true);
-        }
-        else if (midiMsg.isSustainPedalOff())
-        {
-            engine_->allocator().sustain(false);
-        }
-        else if (midiMsg.isPitchWheel())
-        {
-            int channel = midiMsg.getChannel() - 1;
-            if (engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
-                // Per-note pitch bend in MPE mode
-                float semitones = engine_->mpeController().pitchWheelToSemitones(midiMsg.getPitchWheelValue());
-                // Find the voice on this channel and update its per-note pitch
-                for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
-                    Voice* voice = engine_->allocator().voice(v);
-                    if (voice->active && voice->mpe.mpeNoteChannel == channel) {
-                        voice->mpe.perNotePitchBend = semitones;
-                    }
-                }
-            } else {
-                engine_->setPitchBend(midiMsg.getPitchWheelValue());
+            const int n = std::min(to - from, blockSize_);
+            std::fill(tempBuffer_.begin(), tempBuffer_.begin() + n * 2, 0.0f);
+
+            AudioBuffer engineBuf;
+            engineBuf.numChannels = 2;
+            engineBuf.numFrames = static_cast<uint32_t>(n);
+            engineBuf.data = tempBuffer_.data();
+            engine_->process(engineBuf);
+
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                float* dest = output.getWritePointer(ch) + from;
+                for (int i = 0; i < n; ++i)
+                    dest[i] = tempBuffer_[static_cast<size_t>(i * 2 + ch)];
             }
+            from += n;
         }
-        else if (midiMsg.isController())
-        {
-            int cc = midiMsg.getControllerNumber();
-            float value = midiMsg.getControllerValue() / 127.0f;
-            int channel = midiMsg.getChannel() - 1;
-            if (cc == 1)       // Modulation wheel
-                engine_->setModWheel(value);
-            else if (cc == 64) // Sustain pedal
-                engine_->allocator().sustain(value >= 0.5f);
-            else if (cc == 74 && engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
-                // MPE per-note slide (CC74)
-                for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
-                    Voice* voice = engine_->allocator().voice(v);
-                    if (voice->active && voice->mpe.mpeNoteChannel == channel) {
-                        voice->mpe.perNoteSlide = value;
-                    }
-                }
-            }
-        }
-        else if (midiMsg.isChannelPressure())
-        {
-            int channel = midiMsg.getChannel() - 1;
-            float pressure = midiMsg.getChannelPressureValue() / 127.0f;
-            if (engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
-                // MPE per-note pressure
-                for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {
-                    Voice* voice = engine_->allocator().voice(v);
-                    if (voice->active && voice->mpe.mpeNoteChannel == channel) {
-                        voice->mpe.perNotePressure = pressure;
-                    }
-                }
-            } else {
-                engine_->setAftertouch(pressure);
-            }
-        }
-        else if (midiMsg.isAftertouch())
-        {
-            engine_->setPolyAftertouch(midiMsg.getNoteNumber(), midiMsg.getAfterTouchValue() / 127.0f);
-        }
-    }
+    };
 
-    // Render audio
-    int numSamples = output.getNumSamples();
-    int numChannels = output.getNumChannels();
-
-    // Zero temp buffer
-    std::fill(tempBuffer_.begin(), tempBuffer_.end(), 0.0f);
-
-    // Create interleaved buffer for engine
-    AudioBuffer engineBuf;
-    engineBuf.numChannels = 2;
-    engineBuf.numFrames = static_cast<uint32_t>(numSamples);
-    engineBuf.data = tempBuffer_.data();
-
-    engine_->process(engineBuf);
-
-    // Copy to scope buffer for UI visualization (thread-safe)
+    // Each MIDI event takes effect at its own position in the block.
+    int position = 0;
+    for (const auto meta : midi)
     {
-        juce::ScopedLock lock(scopeLock_);
-        scopeBuffer_.resize(numSamples * 2);
-        std::memcpy(scopeBuffer_.data(), tempBuffer_.data(), numSamples * 2 * sizeof(float));
-    }
-
-    // Copy from interleaved to planar JUCE buffer
-    for (int ch = 0; ch < numChannels && ch < 2; ++ch)
-    {
-        float* dest = output.getWritePointer(ch);
-        for (int s = 0; s < numSamples; ++s)
+        const int at = juce::jlimit(0, numSamples, meta.samplePosition);
+        if (at > position)
         {
-            dest[s] = tempBuffer_[s * 2 + ch];
+            renderSpan(position, at);
+            position = at;
         }
+        handleMidi(meta.getMessage());
     }
+    renderSpan(position, numSamples);
 }
 
 void SynthEngineWrapper::reset()
@@ -188,42 +219,20 @@ void SynthEngineWrapper::setMasterVolume(float vol) { if (engine_) engine_->setM
 
 void SynthEngineWrapper::setFxEnabled(int slot, bool e)
 {
-    if (!engine_) return;
+    if (!engine_ || slot < 1 || slot > 3) return;
+    fxSlotEnabled_[slot] = e;
     engine_->fxEngine().setSlotEnabled(slot, e);
 }
 
 void SynthEngineWrapper::setFxType(int slot, int type)
 {
-    if (!engine_) return;
-    // Legacy FX types (1-7) go to slot 0 via LegacyFxProcessor
-    // MFX types (8-22) go to slots 1-3
-    if (type >= 1 && type <= 7) {
-        // Legacy FX: route to slot 0 and enable the specific effect
-        if (auto* legacy = engine_->getLegacyFx()) {
-            legacy->setChorusEnabled(false);
-            legacy->setDelayEnabled(false);
-            legacy->setReverbEnabled(false);
-            legacy->setPhaserEnabled(false);
-            legacy->setFlangerEnabled(false);
-            legacy->setCompressorEnabled(false);
-            legacy->setDriveEnabled(false);
-            switch (type) {
-                case 1: legacy->setChorusEnabled(true); break;
-                case 2: legacy->setDelayEnabled(true); break;
-                case 3: legacy->setReverbEnabled(true); break;
-                case 4: legacy->setPhaserEnabled(true); break;
-                case 5: legacy->setFlangerEnabled(true); break;
-                case 6: legacy->setCompressorEnabled(true); break;
-                case 7: legacy->setDriveEnabled(true); break;
-            }
-        }
-    } else if (slot >= 1 && slot <= 3 && type >= 8 && type <= 65) {
-        auto currentType = engine_->fxEngine().slotType(slot);
-        auto newType = static_cast<FxType>(type);
-        if (currentType != newType) {
-            engine_->fxEngine().setSlotProcessor(slot, engine_->createFxProcessor(type));
-        }
-    }
+    if (!engine_ || slot < 1 || slot > 3 || type < 0 || type > 65) return;
+    if (static_cast<int>(engine_->fxEngine().slotType(slot)) == type) return;
+
+    // Every effect, basic ones (1-7) included, is a processor of its own in
+    // the slot it was chosen for. "None" empties the slot.
+    engine_->fxEngine().setSlotProcessor(slot, type == 0 ? nullptr : engine_->createFxProcessor(type));
+    engine_->fxEngine().setSlotEnabled(slot, fxSlotEnabled_[slot]);
 }
 
 void SynthEngineWrapper::setFxParam(int slot, int param, float value)
@@ -271,12 +280,6 @@ int SynthEngineWrapper::getActiveVoiceCount() const
 float SynthEngineWrapper::getCpuLoad() const
 {
     return engine_ ? engine_->getCpuLoad() : 0.0f;
-}
-
-std::vector<float> SynthEngineWrapper::getLastAudioBuffer() const
-{
-    juce::ScopedLock lock(scopeLock_);
-    return scopeBuffer_;
 }
 
 } // namespace opensynth

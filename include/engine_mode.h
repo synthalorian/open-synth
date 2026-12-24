@@ -30,6 +30,9 @@ public:
     // Message thread only.
     virtual void setEngineMode(EngineMode mode) = 0;
     virtual EngineMode getEngineMode() const = 0;
+    // Where the loaded samples come from: "factory:<preset id>",
+    // "file:<path>" or empty for none. Saved with presets and projects.
+    virtual juce::String getSampleSource() const { return {}; }
 };
 
 } // namespace opensynth

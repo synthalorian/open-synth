@@ -1,6 +1,8 @@
 #include "preset_data.h"
 #include "synth_engine_wrapper.h"
 #include "engine_mode.h"
+#include "preset_library_full.h"
+#include <string>
 #include "synth_engine.h"
 #include "sample_player.h"
 #include <juce_core/juce_core.h>
@@ -198,6 +200,51 @@ void configureSamplePlayerForPreset(const PresetData& p, SynthEngineWrapper& syn
             engine->getSamplePlayer()->clear();
         }
     }
+}
+
+std::unique_ptr<SamplePlayer> buildSamplePlayerForPreset(const PresetData& p, double sampleRate)
+{
+    if (p.sampleMix <= 0.0f)
+        return nullptr;
+
+    auto player = std::make_unique<SamplePlayer>();
+    player->prepare(sampleRate);
+    player->setMixLevel(p.sampleMix);
+    loadSampleForPreset(p, *player);
+    return player;
+}
+
+std::unique_ptr<SamplePlayer> buildSamplePlayerForFile(const juce::File& file, double sampleRate)
+{
+    if (!file.existsAsFile())
+        return nullptr;
+
+    auto player = std::make_unique<SamplePlayer>();
+    player->prepare(sampleRate);
+    const auto path = file.getFullPathName().toStdString();
+    const bool ok = file.hasFileExtension("json") ? player->loadMultiSample(path)
+                                                  : player->loadSample(path, 60, 0, 127);
+    if (!ok)
+        return nullptr;
+    return player;
+}
+
+int getNumFactoryPresets() { return kNumFullPresets; }
+
+const PresetData* getFactoryPreset(int index)
+{
+    return index >= 0 && index < kNumFullPresets ? &kFullPresets[index] : nullptr;
+}
+
+int findFactoryPresetIndex(const juce::String& id)
+{
+    if (id.isEmpty())
+        return -1;
+    const auto wanted = id.toStdString();
+    for (int i = 0; i < kNumFullPresets; ++i)
+        if (wanted == kFullPresets[i].id)
+            return i;
+    return -1;
 }
 
 void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState& apvts)

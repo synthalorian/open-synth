@@ -275,6 +275,7 @@ public:
     void resized() override;
 
     void refresh();
+    void updateSampleLabels();
 
     // FileDragAndDropTarget
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -285,6 +286,7 @@ private:
     OpenSynthProcessor& processor_;
 
     juce::Label titleLabel_;
+    bool loadFailed_ = false;
     juce::Label sampleNameLabel_;
     juce::Label categoryLabel_;
     juce::Label zoneCountLabel_;
@@ -607,6 +609,7 @@ public:
     explicit OpenSynthEditor(OpenSynthProcessor& proc);
     ~OpenSynthEditor() override
     {
+        processor_.setWaveformDisplay(nullptr); // the audio thread keeps running
         saveAppState();
     }
 
@@ -674,6 +677,7 @@ private:
     void loadFavoritePreset(int index);
     void loadPresetByIndex(int index);
     void loadPresetByID(const juce::String& id);
+    void showCurrentPatch();
     void saveCurrentPreset();
     void showUndoFeedback(const juce::String& text);
 
