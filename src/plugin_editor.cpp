@@ -1037,8 +1037,13 @@ void PresetBrowser::selectedRowsChanged(int lastRowSelected)
 void PresetBrowser::listBoxItemClicked(int row, const juce::MouseEvent& e)
 {
     juce::ignoreUnused(e);
-    if (row >= 0)
-        closeBrowser();
+    if (row < 0) return;
+    // A row that was selected already (the first hit after a search, say) sends
+    // no selection change. Loading hides the browser, so if it still shows,
+    // nothing was loaded yet.
+    if (isVisible())
+        selectedRowsChanged(row);
+    closeBrowser();
 }
 
 bool PresetBrowser::handleKey(const juce::KeyPress& key)
@@ -1104,7 +1109,7 @@ void PresetBrowser::resized()
     auto b = getLocalBounds().reduced(20);
     auto titleRow = b.removeFromTop(30);
     titleLabel_.setBounds(titleRow.removeFromLeft(300));
-    nowPlayingLabel_.setBounds(titleRow);
+    nowPlayingLabel_.setBounds(titleRow.withTrimmedRight(40)); // the close button
     closeButton_.setBounds(getWidth() - 50, 20, 30, 30);
 
     auto filterRow = b.removeFromTop(30);
@@ -1871,10 +1876,10 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
 
     // The layout is drawn at a fixed design size and scaled to the window,
     // so every control stays visible at any size.
+    int width = processor_.getWindowWidth(); // before the limits resize the window
     setResizable(true, true);
     getConstrainer()->setFixedAspectRatio((double)kDesignWidth / kDesignHeight);
     setResizeLimits(kDesignWidth / 2, kDesignHeight / 2, kDesignWidth * 2, kDesignHeight * 2);
-    int width = processor_.getWindowWidth();
     if (width <= 0)
     {
         width = kDesignWidth;
@@ -2043,14 +2048,12 @@ void OpenSynthEditor::timerCallback()
 void OpenSynthEditor::showPresetBrowser()
 {
     presetBrowser_.setVisible(true);
-    presetBrowser_.setBounds(getLocalBounds());
     presetBrowser_.toFront(true);
 }
 
 void OpenSynthEditor::showSetlistMode()
 {
     setlistOverlay_.setVisible(true);
-    setlistOverlay_.setBounds(getLocalBounds());
     setlistOverlay_.toFront(true);
 }
 
@@ -2172,7 +2175,7 @@ void OpenSynthEditor::resized()
     meters_.setBounds(header.removeFromLeft(140).reduced(2, 0));
     scope_.setBounds(header.removeFromLeft(90).reduced(2, 0));
     masterLabel_.setBounds(header.removeFromLeft(50));
-    masterSlider_.setBounds(header);
+    masterSlider_.setBounds(header.withTrimmedRight(8));
     b.removeFromTop(10);
 
     // One row of equally wide panels
@@ -3530,7 +3533,7 @@ void SetlistOverlay::paint(juce::Graphics& g)
 void SetlistOverlay::resized()
 {
     auto b = getLocalBounds().reduced(20);
-    titleLabel_.setBounds(b.removeFromTop(30));
+    titleLabel_.setBounds(b.removeFromTop(30).withTrimmedRight(40)); // the close button
     closeButton_.setBounds(getWidth() - 50, 20, 30, 30);
 
     auto controls = b.removeFromTop(30);

@@ -244,6 +244,66 @@ int main(int argc, char** argv)
         }
     }
 
+    // ── First size, and the size kept with the project ────────────────
+    {
+        OpenSynthProcessor src;
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> editor(src.createEditorIfNeeded());
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (display == nullptr || display->userArea.getWidth() > 1500) CHECK(editor->getWidth() > 1000);
+            editor->setSize(1050, 645);
+
+            // full-window pages cover the window at any size
+            const auto* content = contentOf(*editor);
+            for (const char* name : {"Presets", "Setlist"})
+            {
+                auto* button = findFirst<juce::TextButton>(*editor, [name](juce::TextButton& b) { return b.getButtonText() == name; });
+                CHECK(button != nullptr && button->onClick);
+                if (button == nullptr || !button->onClick) continue;
+                button->onClick();
+                auto* page = content->getChildComponent(content->getNumChildComponents() - 1);
+                CHECK(page->isVisible() && page->getBounds() == content->getLocalBounds());
+                checkLayout(*page);
+                page->setVisible(false);
+            }
+        }
+        juce::MemoryBlock state;
+        src.getStateInformation(state);
+        OpenSynthProcessor dst;
+        dst.setStateInformation(state.getData(), (int)state.getSize());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(dst.createEditorIfNeeded());
+        CHECK(editor->getWidth() == 1050 && editor->getHeight() == 645);
+    }
+
+    // ── Search in the browser, click the first hit: it must load ──────
+    {
+        OpenSynthProcessor proc;
+        CHECK(proc.loadFactoryPreset(0));
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
+        auto* open = findFirst<juce::TextButton>(*editor, [](juce::TextButton& b) { return b.getButtonText() == "Presets"; });
+        auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+        CHECK(open != nullptr && browser != nullptr);
+        if (open != nullptr && browser != nullptr)
+        {
+            open->onClick();
+            auto* search = findFirst<juce::TextEditor>(*browser, [](juce::TextEditor&) { return true; });
+            auto* list = findFirst<juce::ListBox>(*browser, [](juce::ListBox&) { return true; });
+            // text changes are sent through the message queue: call the listener's part directly
+            search->setText("Honky Tonk", false);
+            browser->refreshUserPresets();
+            browser->setCategoryFilter("");
+            CHECK(browser->getNumDisplayedPresets() > 0);
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent click(juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys::leftButtonModifier,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, list, list, now, {}, now, 1, false);
+            list->selectRow(0); // what the mouse press does; the row is selected already
+            if (browser->isVisible()) list->getListBoxModel()->listBoxItemClicked(0, click);
+            std::printf("search and click loaded \"%s\"\n", proc.getPatchInfo().name.toRawUTF8());
+            CHECK(proc.getPatchInfo().name.startsWith("Honky Tonk"));
+            CHECK(!browser->isVisible());
+        }
+    }
+
     // ── The zone editor has room for all its controls ─────────────────
     {
         const auto wavFile = home.getChildFile("tone.wav");
