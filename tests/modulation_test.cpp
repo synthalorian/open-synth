@@ -9,6 +9,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "plugin_processor.h"
 #include "fx_engine.h"
+#include "message_loop.h"
 #include "preset_data.h"
 #include "sample_player.h"
 #include "synth_engine.h"
@@ -174,9 +175,7 @@ int main()
         });
         audio.join();
         CHECK(during == 42); // the audio thread did not build it
-        juce::Timer::callAfterDelay(200, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-        juce::MessageManager::getInstance()->runDispatchLoop();
-        CHECK(slotType() == 17);
+        CHECK(runMessagesUntil([&] { return slotType() == 17; }, 5000));
     }
 
     // ── Zone edits are saved ───────────────────────────────────────────

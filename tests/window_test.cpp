@@ -9,6 +9,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "message_loop.h"
 #include "plugin_editor.h"
 #include "plugin_processor.h"
 #include "fx_engine.h"
@@ -147,13 +148,14 @@ static void runSteps(std::vector<std::function<void()>> steps, int pauseMs)
 {
     auto queue = std::make_shared<std::vector<std::function<void()>>>(std::move(steps));
     auto next = std::make_shared<std::function<void(size_t)>>();
-    *next = [queue, next, pauseMs](size_t i) {
-        if (i >= queue->size()) { juce::MessageManager::getInstance()->stopDispatchLoop(); return; }
+    auto finished = std::make_shared<bool>(false);
+    *next = [queue, next, finished, pauseMs](size_t i) {
+        if (i >= queue->size()) { *finished = true; return; }
         (*queue)[i]();
         juce::Timer::callAfterDelay(pauseMs, [next, i] { (*next)(i + 1); });
     };
     juce::MessageManager::callAsync([next] { (*next)(0); });
-    juce::MessageManager::getInstance()->runDispatchLoop();
+    CHECK(runMessagesUntil([finished] { return *finished; }, 60000)); // every step ran
     *next = nullptr;
 }
 
