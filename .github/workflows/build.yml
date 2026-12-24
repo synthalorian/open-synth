@@ -148,6 +148,20 @@ jobs:
             ./build/Release/filter_wavetable_test.exe
           fi
 
+      - name: Run patch and engine tests
+        shell: bash
+        run: ctest --test-dir build -C Release -R 'engine_mode|patch_state' --output-on-failure
+
+      - name: Run window test
+        # Opens the editor component without a display.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ctest --test-dir build -C Release -R window_test --output-on-failure
+
+      - name: Test the Linux installer
+        if: runner.os == 'Linux'
+        run: tests/linux_installer_test.sh
+
       - name: Run preset render gate
         # Renders every factory preset; fails on silent/NaN/clipping output or
         # an RMS move > 1 dB vs tests/baselines/preset_levels.tsv.
@@ -202,10 +216,7 @@ jobs:
           art=build/OpenSynth_artefacts/Release
           mkdir -p dist
           stage="$RUNNER_TEMP/open-synth-$V-linux-x86_64"
-          mkdir -p "$stage"
-          cp -R "$art/VST3" "$art/CLAP" "$art/Standalone" "$stage/"
-          cp packaging/linux/install.sh LICENSE "$stage/"
-          cp assets/icon_512.png "$stage/open-synth.png"
+          packaging/linux/stage.sh "$art" "$stage"
           tar -C "$RUNNER_TEMP" -czf "dist/open-synth-$V-linux-x86_64.tar.gz" "open-synth-$V-linux-x86_64"
 
           # AppImage (standalone only); samples ride inside usr/bin/samples
@@ -233,11 +244,15 @@ jobs:
           HOME="$tmp/home" bash "$tmp"/open-synth-*/install.sh
           test -f "$tmp/home/.vst3/Open Synth.vst3/Contents/x86_64-linux/Open Synth.so"
           test -f "$tmp/home/.clap/Open Synth.clap"
+          test -d "$tmp/home/.local/share/opensynth/samples/manifests"
+          test ! -e "$tmp/home/.clap/samples"
           set +e
           timeout 15 xvfb-run -a "$tmp/home/.local/opt/open-synth/Open Synth"; rc=$?
           set -e
           [ "$rc" = 124 ] || { echo "standalone exited early ($rc)"; exit 1; }
           echo "standalone ran 15 s under Xvfb"
+          HOME="$tmp/home" bash "$tmp"/open-synth-*/install.sh --uninstall
+          test ! -e "$tmp/home/.local/share/opensynth"
 
       # ── Windows: Inno Setup installer ──
       - name: Sign binaries (Windows, optional)

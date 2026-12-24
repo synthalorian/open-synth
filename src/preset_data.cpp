@@ -135,6 +135,21 @@ juce::File getSampleManifestPath(const char* id)
                    .getChildFile("OpenSynth/samples/manifests").getChildFile(fileName);
     if (manifest.existsAsFile()) return manifest;
 
+   #if JUCE_LINUX || JUCE_BSD
+    // 2d. Per-user shared library, where packaging/linux/install.sh puts the
+    //     samples once for all formats: $XDG_DATA_HOME or ~/.local/share
+    {
+        const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+        const auto xdg = juce::SystemStats::getEnvironmentVariable("XDG_DATA_HOME", {});
+        for (const auto& base : {juce::File::isAbsolutePath(xdg) ? juce::File(xdg) : juce::File(),
+                                 home.getChildFile(".local/share")}) {
+            if (base == juce::File()) continue;
+            manifest = base.getChildFile("opensynth/samples/manifests").getChildFile(fileName);
+            if (manifest.existsAsFile()) return manifest;
+        }
+    }
+   #endif
+
     // 3. User data directory — the canonical install location for plugin
     //    (VST3/CLAP) use, where the "executable" is the DAW, not Open Synth.
     //    Linux: ~/.config/OpenSynth/samples

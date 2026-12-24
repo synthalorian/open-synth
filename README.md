@@ -83,13 +83,14 @@ Every [GitHub Release](https://github.com/synthalorian/open-synth/releases/lates
 |----------|------|----------|
 | Windows 10/11 x64 | `open-synth-<ver>-windows-x64-setup.exe` | VST3 → `C:\Program Files\Common Files\VST3`, CLAP → `C:\Program Files\Common Files\CLAP`, standalone → `C:\Program Files\Open Synth` (each one optional) |
 | macOS 11+ (Apple Silicon + Intel, universal) | `open-synth-<ver>-macos-universal.dmg` | A `.pkg` with AU → `/Library/Audio/Plug-Ins/Components`, VST3 → `/Library/Audio/Plug-Ins/VST3`, CLAP → `/Library/Audio/Plug-Ins/CLAP`, app → `/Applications` |
-| Linux x86_64 | `open-synth-<ver>-linux-x86_64.tar.gz` | Extract it and run `./install.sh`: VST3 → `~/.vst3`, CLAP → `~/.clap`, standalone → `~/.local/opt/open-synth` with an `open-synth` launcher and a desktop entry. `./install.sh --uninstall` removes it all |
+| Linux x86_64 | `open-synth-<ver>-linux-x86_64.tar.gz` | Extract it and run `./install.sh`: VST3 → `~/.vst3`, CLAP → `~/.clap`, standalone → `~/.local/opt/open-synth` with an `open-synth` launcher and a desktop entry. `./install.sh --uninstall` removes the files it installed and leaves your presets |
 | Linux x86_64 | `open-synth-<ver>-x86_64.AppImage` | Standalone only: `chmod +x` it, then run it |
 
 Check a download with `sha256sum -c SHA256SUMS --ignore-missing` (on macOS, `shasum -a 256 -c SHA256SUMS --ignore-missing`).
 
-The sample library (pianos, drums, bass, guitars) ships inside each plugin and app, so nothing has to be copied by hand.
-Open Synth also looks in `%APPDATA%\OpenSynth\samples` (Windows), `~/.config/OpenSynth/samples` (Linux),
+The sample library (pianos, drums, bass, guitars) is part of every download, so nothing has to be copied by hand.
+On Windows (`C:\ProgramData\OpenSynth\samples`) and Linux (`~/.local/share/opensynth/samples`) it is installed once and shared by
+the app and the plugins; on macOS and in the AppImage it is inside each bundle. Open Synth also looks in `%APPDATA%\OpenSynth\samples` (Windows), `~/.config/OpenSynth/samples` (Linux),
 `~/Library/OpenSynth/samples` (macOS) and in the shared `C:\ProgramData\OpenSynth\samples` and `/Library/OpenSynth/samples`.
 
 Development builds from `master` are on the [Actions tab](https://github.com/synthalorian/open-synth/actions/workflows/build.yml) as workflow artifacts. You need a GitHub login to download them, and they are kept for 14 days.
