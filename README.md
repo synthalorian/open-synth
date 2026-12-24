@@ -30,7 +30,7 @@ Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for 
 - **Per-stage curve shaping** (linear, exponential, logarithmic)
 
 ### Modulation
-- **2 LFOs** per part — tempo-syncable, fade-in, routable to pitch/filter/amp/pan
+- **LFO** with seven waveforms, routable to pitch, filter or volume
 - **Pitch bend**, mod wheel, aftertouch, polyphonic aftertouch
 - **Arpeggiator** with 8 patterns, octave range, swing, gate, and hold
 

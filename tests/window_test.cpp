@@ -225,6 +225,9 @@ int main(int argc, char** argv)
                     const juce::String engineName(FxProcessor::getDescriptor(value).name);
                     return text.containsIgnoreCase(engineName);
                 });
+            const auto named = [](int, const juce::String& text) { return text.isNotEmpty(); };
+            checkMenu(proc, *editor, "lfo1Target", 4, named);
+            checkMenu(proc, *editor, "lfo1Waveform", 7, named);
             checkMenu(proc, *editor, "arpPattern", Arpeggiator::PATTERN_COUNT_BUILTIN, [](int value, const juce::String& text) {
                 return text == Arpeggiator().patternName(value);
             });

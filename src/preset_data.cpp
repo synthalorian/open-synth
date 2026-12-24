@@ -53,6 +53,8 @@ void applyPresetToEngine(const PresetData& p, SynthEngineWrapper& e)
     // LFO 1
     e.setLfo1Rate(clamp(p.lfo1Rate, 0.1f, 20.0f));
     e.setLfo1Depth(clamp(p.lfo1Depth, 0.0f, 1.0f));
+    e.setLfo1Waveform(p.lfo1Waveform);
+    e.setLfo1Target(p.lfo1Target);
 
     // Master — ensure we don't blow ears out
     e.setMasterVolume(clamp(p.masterVolume, 0.0f, 1.0f));
@@ -311,6 +313,18 @@ void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState&
 
     setFloat("lfo1Rate", p.lfo1Rate);
     setFloat("lfo1Depth", p.lfo1Depth);
+    setInt("lfo1Waveform", p.lfo1Waveform);
+    setInt("lfo1Target", p.lfo1Target);
+
+    // The realism values in the factory library are not voiced yet (they move
+    // whole categories by 1-3 dB), so factory presets play without them. Reset
+    // the controls: settings of the patch before must not colour this one.
+    setInt("realismBodyType", 0);
+    setFloat("realismBodyMix", 0.0f);
+    setFloat("realismClickMix", 0.0f);
+    setFloat("realismSympatheticMix", 0.0f);
+    setInt("realismAttackCurve", 0);
+    setFloat("realismBrightnessSens", 0.0f);
 
     setFloat("masterVolume", p.masterVolume);
 

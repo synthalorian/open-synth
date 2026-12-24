@@ -15,7 +15,9 @@ namespace opensynth {
 
 class SamplePlayer;
 
-class OpenSynthProcessor : public juce::AudioProcessor, public EngineModeHost {
+class OpenSynthProcessor : public juce::AudioProcessor, public EngineModeHost,
+                           private juce::AudioProcessorValueTreeState::Listener,
+                           private juce::Timer {
 public:
     OpenSynthProcessor();
     ~OpenSynthProcessor() override;
@@ -67,6 +69,9 @@ public:
     bool loadSampleFile(const juce::File& file);
     void clearSample();
     juce::String getSampleSource() const override;
+    // Zone editor changes as text, saved with presets and projects.
+    juce::String getZoneEdits() override;
+    void markZonesEdited() { zonesEdited_ = true; }
     // True when the patch names a sample set that could not be loaded. The
     // reference is kept, so the project still finds it once it is back.
     bool isSampleMissing() const { return sampleMissing_; }
@@ -104,6 +109,8 @@ public:
 
     // Offline measurement (preset_render_gate) reads the signal before the
     // output safety limiter so hot presets are not masked by it.
+    // The effect that is in the current engine's slot (1-3) right now.
+    int getLoadedEffectType(int slot) const { return synth_.getFxType(slot); }
     void setOutputLimiterEnabled(bool enabled) { limiterEnabled_ = enabled; }
 
     // Inject MIDI from on-screen keyboard or other UI sources
@@ -142,6 +149,18 @@ private:
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;
+
+    // Effects are built on the message thread and swapped in, because building
+    // one allocates. Host automation arrives on the audio thread: the timer
+    // picks that up.
+    void parameterChanged(const juce::String& parameterID, float newValue) override;
+    void timerCallback() override;
+    void updateEffectTypes();
+    juce::CriticalSection effectBuildLock_;
+    std::atomic<bool> effectTypesPending_{false};
+
+    void applyZoneEdits(const juce::String& edits);
+    bool zonesEdited_ = false;
 
     // Frozen 2.2.0 engine. Replaced as a whole from the message thread; the
     // audio thread only try-locks and plays silence for a block that collides.

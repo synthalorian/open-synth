@@ -321,6 +321,7 @@ private:
     std::unique_ptr<SamplePlayer> samplePlayer_;
 
     float masterVolume_ = 0.8f;
+    bool hadVoices_ = false; // in the block before: the LFOs restart after silence
 
     // Solo tracking
     bool anySolo_ = false;

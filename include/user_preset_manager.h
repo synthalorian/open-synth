@@ -17,6 +17,8 @@ struct UserPreset {
     // Sample source the preset was saved with ("factory:<id>", "file:<path>"),
     // empty when it has none or predates the field.
     juce::String sample;
+    // Changes made in the zone editor, empty when there are none.
+    juce::String zones;
     // True when the preset should play on the classic engine.
     bool usesClassicEngine() const;
 

@@ -188,6 +188,19 @@ private:
 };
 
 // ── MPE Panel ─────────────────────────────────────────────────────────────
+class LfoPanel : public juce::Component {
+public:
+    explicit LfoPanel(juce::AudioProcessorValueTreeState& apvts);
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    juce::ComboBox targetSelector_, waveformSelector_;
+    SynthKnob rateKnob_, depthKnob_;
+    std::unique_ptr<MenuAttachment> targetAttach_, waveformAttach_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> rateAttach_, depthAttach_;
+};
+
 class MpePanel : public juce::Component {
 public:
     explicit MpePanel(juce::AudioProcessorValueTreeState& apvts);
@@ -677,6 +690,7 @@ private:
     FxSlotPanel fx1Panel_, fx2Panel_, fx3Panel_;
     ArpPanel arpPanel_;
     RealismPanel realismPanel_;
+    LfoPanel lfoPanel_;
     MpePanel mpePanel_;
     DBeamPanel dbeamPanel_;
     PhraseSamplerPanel phraseSamplerPanel_;

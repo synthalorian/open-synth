@@ -71,7 +71,7 @@ float StateVariableFilter::process(float input, float envMod, double sampleRate,
     return out;
 }
 
-float StateVariableFilter::process(float input, float envMod, double sampleRate, int midiNote, FilterState& state) {
+float StateVariableFilter::process(float input, float envMod, double sampleRate, int midiNote, FilterState& state, float extraSemis) {
     if (sampleRate <= 0.0) return input;
 
     // One-pole parameter smoothing, per voice (state), so knob moves and
@@ -105,7 +105,7 @@ float StateVariableFilter::process(float input, float envMod, double sampleRate,
     }
 
     // Envelope modulation and key tracking, in semitones
-    const float semis = envMod * envAmount_ * envRangeSemis_ + keyOffset;
+    const float semis = envMod * envAmount_ * envRangeSemis_ + keyOffset + extraSemis;
     float cutoff = std::exp2(state.cutoffLog2 + semis / 12.0f);
     const float maxCutoff = kMaxCutoffRatio * static_cast<float>(sampleRate);
     cutoff = std::clamp(cutoff, 20.0f, std::max(20.0f, maxCutoff));

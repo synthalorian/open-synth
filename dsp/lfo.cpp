@@ -17,7 +17,7 @@ void LFO::setDepth(float depth) {
 }
 
 void LFO::setTarget(int target) {
-    target_ = static_cast<Target>(std::clamp(target, 0, 3));
+    target_ = static_cast<Target>(std::clamp(target, -1, 3));
 }
 
 void LFO::setFadeIn(float seconds) {
@@ -51,9 +51,17 @@ void LFO::reset() {
     value_ = 0.0f;
     currentTarget_ = 0.0f;
     previousTarget_ = 0.0f;
-    smoothPhase_ = 0.0f;
+    walkTarget_ = 0.0f;
+    shaped_ = 0.0f;
+    shapedPrimed_ = false;
     fadeInPhase_ = 0.0f;
     fadeInComplete_ = (fadeIn_ <= 0.0f);
+}
+
+void LFO::restart() {
+    reset();
+    if (target_ == Target::AMPLITUDE && waveform_ == Waveform::SINE)
+        phase_ = 0.25;
 }
 
 float LFO::randomValue() {
@@ -61,9 +69,8 @@ float LFO::randomValue() {
 }
 
 float LFO::process() {
-    if (phaseIncrement_ <= 0.0) {
-        prepare(sampleRate_);
-    }
+    // The rate can change at any time, so follow it here.
+    phaseIncrement_ = rate_ / sampleRate_;
 
     // Advance phase
     phase_ += phaseIncrement_;
@@ -92,36 +99,27 @@ float LFO::process() {
         v = currentTarget_;
         break;
     case Waveform::SMOOTHED_SH:
-        // Smoothed S&H: interpolate between random targets
+        // Smoothed S&H: glide from one random value to the next over a cycle
         if (phase_ < phaseIncrement_) {
             previousTarget_ = currentTarget_;
             currentTarget_ = randomValue();
-            smoothPhase_ = 0.0;
         }
-        // Interpolate linearly between previous and current target
-        if (phaseIncrement_ > 0.0) {
-            smoothPhase_ = static_cast<float>(phase_) / static_cast<float>(phaseIncrement_);
-            smoothPhase_ = std::min(smoothPhase_, 1.0f);
-        } else {
-            smoothPhase_ = 1.0f;
-        }
-        v = previousTarget_ + (currentTarget_ - previousTarget_) * smoothPhase_;
+        v = previousTarget_ + (currentTarget_ - previousTarget_) * static_cast<float>(phase_);
         break;
     case Waveform::RANDOM_WALK:
-        // Random walk: drift randomly at audio rate with rate-controlled stepping
-        // Use a step counter to slow down the random updates
-        {
-            static float walkTarget = 0.0f;
-            // Update the walk target at multiples of the LFO rate
-            if (phase_ < phaseIncrement_) {
-                walkTarget = randomValue() * 0.3f; // Smaller steps for walk
-            }
-            // Smoothly follow the walk target
-            currentTarget_ += (walkTarget - currentTarget_) * 0.01f;
-            v = currentTarget_;
+        // Drift towards a new small random step every cycle
+        if (phase_ < phaseIncrement_) {
+            walkTarget_ = std::clamp(walkTarget_ + randomValue() * 0.5f, -1.0f, 1.0f);
         }
+        currentTarget_ += (walkTarget_ - currentTarget_) * static_cast<float>(std::min(1.0, phaseIncrement_ * 4.0));
+        v = currentTarget_;
         break;
     }
+
+    // Round off the jumps of square, saw and S&H (1 ms), they would click.
+    if (!shapedPrimed_) { shaped_ = v; shapedPrimed_ = true; }
+    shaped_ += (v - shaped_) * static_cast<float>(std::min(1.0, 1000.0 / sampleRate_));
+    v = shaped_;
 
     // Apply fade-in
     float fadeGain = 1.0f;

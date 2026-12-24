@@ -224,6 +224,13 @@ struct FxSlot {
         processor = p;
     }
 
+    // Put another processor in and hand the previous one back to the caller.
+    FxProcessor* exchange(FxProcessor* p) {
+        auto* old = processor;
+        processor = p;
+        return old;
+    }
+
     FxType type() const { return processor ? processor->type() : FxType::None; }
 };
 

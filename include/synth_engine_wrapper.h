@@ -58,11 +58,18 @@ public:
 
     void setLfo1Rate(float hz);
     void setLfo1Depth(float d);
+    void setLfo1Waveform(int waveform); // 0-6, see LFO::Waveform
+    void setLfo1Target(int target);     // 0=none, 1=pitch, 2=filter, 3=amp
 
     void setMasterVolume(float vol);
 
     void setFxEnabled(int slot, bool e);
-    void setFxType(int slot, int type);
+    void setFxType(int slot, int type); // allocates: not for the audio thread
+    // The same in two steps: build an effect anywhere, then swap it in while
+    // the audio thread is held off. The previous one comes back to be freed.
+    int getFxType(int slot) const;
+    std::unique_ptr<FxProcessor> buildFx(int type);
+    std::unique_ptr<FxProcessor> exchangeFx(int slot, std::unique_ptr<FxProcessor> fx);
     void setFxParam(int slot, int param, float value);
 
     // Arpeggiator

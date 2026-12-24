@@ -33,6 +33,8 @@ public:
     // Where the loaded samples come from: "factory:<preset id>",
     // "file:<path>" or empty for none. Saved with presets and projects.
     virtual juce::String getSampleSource() const { return {}; }
+    // Changes made to those samples in the zone editor, empty for none.
+    virtual juce::String getZoneEdits() { return {}; }
 };
 
 } // namespace opensynth

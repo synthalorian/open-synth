@@ -1,9 +1,12 @@
 #include "plugin_processor.h"
 #include "plugin_editor.h"
 #include "synth_engine.h"
+#include "fx_engine.h"
 #include "sample_player.h"
 #include "preset_data.h"
 #include "../classic220/synth_engine_wrapper.h"
+#include <type_traits>
+#include <utility>
 
 #if defined(JucePlugin_IsSynth)
 static_assert(JucePlugin_IsSynth && JucePlugin_WantsMidiInput,
@@ -21,7 +24,7 @@ struct OpenSynthProcessor::Params {
     P filterCutoff, filterResonance, filterEnvAmt, filterDrive;
     P ampAttack, ampDecay, ampSustain, ampRelease;
     P filterAttack, filterDecay, filterSustain, filterRelease;
-    P lfo1Rate, lfo1Depth, masterVolume;
+    P lfo1Rate, lfo1Depth, lfo1Waveform, lfo1Target, masterVolume;
     P perfSplitEnabled, perfSplitPoint, perfLayerEnabled, perfTranspose;
     P sampleMix, sampleAttack, sampleDecay, sampleSustain, sampleRelease;
     P fxEnabled[3], fxType[3], fxParam[3][4];
@@ -41,7 +44,8 @@ struct OpenSynthProcessor::Params {
         ampAttack = get("ampAttack"); ampDecay = get("ampDecay"); ampSustain = get("ampSustain"); ampRelease = get("ampRelease");
         filterAttack = get("filterAttack"); filterDecay = get("filterDecay");
         filterSustain = get("filterSustain"); filterRelease = get("filterRelease");
-        lfo1Rate = get("lfo1Rate"); lfo1Depth = get("lfo1Depth"); masterVolume = get("masterVolume");
+        lfo1Rate = get("lfo1Rate"); lfo1Depth = get("lfo1Depth");
+        lfo1Waveform = get("lfo1Waveform"); lfo1Target = get("lfo1Target"); masterVolume = get("masterVolume");
         perfSplitEnabled = get("perfSplitEnabled"); perfSplitPoint = get("perfSplitPoint");
         perfLayerEnabled = get("perfLayerEnabled"); perfTranspose = get("perfTranspose");
         sampleMix = get("sampleMix"); sampleAttack = get("sampleAttack"); sampleDecay = get("sampleDecay");
@@ -68,9 +72,17 @@ OpenSynthProcessor::OpenSynthProcessor()
       apvts_(*this, &undoManager_, "PARAMETERS", createParameterLayout())
 {
     params_ = std::make_unique<Params>(apvts_);
+    for (const auto* id : {"fx1Type", "fx2Type", "fx3Type"})
+        apvts_.addParameterListener(id, this);
+    startTimer(30);
 }
 
-OpenSynthProcessor::~OpenSynthProcessor() = default;
+OpenSynthProcessor::~OpenSynthProcessor()
+{
+    stopTimer();
+    for (const auto* id : {"fx1Type", "fx2Type", "fx3Type"})
+        apvts_.removeParameterListener(id, this);
+}
 
 void OpenSynthProcessor::rebuildClassicEngine()
 {
@@ -269,6 +281,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createPa
     // keeps AU ordering; names carry the oscillator number since they are ungrouped.
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"osc1PulseWidth", 2}, "Osc 1 Pulse Width", juce::NormalisableRange<float>(0.05f, 0.95f, 0.01f), 0.5f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"osc2PulseWidth", 2}, "Osc 2 Pulse Width", juce::NormalisableRange<float>(0.05f, 0.95f, 0.01f), 0.5f));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Waveform", 3}, "LFO Waveform", 0, 6, 0));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Target", 3}, "LFO Target", 0, 3, 0)); // 0 = none
 
     return layout;
 }
@@ -279,6 +293,7 @@ void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         const juce::SpinLock::ScopedLockType lock(modernLock_);
         synth_.prepare(sampleRate, samplesPerBlock);
     }
+    updateEffectTypes(); // a rebuilt engine starts with empty slots
     uiMidiBuffer_.ensureSize(2048);
     {
         const juce::SpinLock::ScopedLockType lock(scopeLock_);
@@ -298,6 +313,37 @@ void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     outputLimiter_.prepare(spec);
     outputLimiter_.setThreshold(-3.0f);
     outputLimiter_.setRelease(100.0f);
+}
+
+void OpenSynthProcessor::parameterChanged(const juce::String&, float)
+{
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        updateEffectTypes();
+    else
+        effectTypesPending_.store(true, std::memory_order_release);
+}
+
+void OpenSynthProcessor::timerCallback()
+{
+    if (effectTypesPending_.exchange(false, std::memory_order_acq_rel))
+        updateEffectTypes();
+}
+
+void OpenSynthProcessor::updateEffectTypes()
+{
+    const juce::ScopedLock building(effectBuildLock_);
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        const int type = static_cast<int>(*params_->fxType[slot]);
+        if (synth_.getEngine() == nullptr || synth_.getFxType(slot + 1) == type)
+            continue;
+        auto fx = synth_.buildFx(type);
+        {
+            const juce::SpinLock::ScopedLockType lock(modernLock_);
+            fx = synth_.exchangeFx(slot + 1, std::move(fx));
+        }
+        // the previous effect (now in `fx`) is freed here, outside the lock
+    }
 }
 
 void OpenSynthProcessor::releaseResources()
@@ -349,6 +395,17 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     // FX slots
     for (int slot = 0; slot < 3; ++slot)
     {
+        if constexpr (std::is_same_v<Wrapper, SynthEngineWrapper>)
+        {
+            // A new type is built elsewhere; until it is in, the old effect
+            // plays on with its own settings. Offline renders can wait.
+            const int type = static_cast<int>(*p.fxType[slot]);
+            if (w.getFxType(slot + 1) != type && !isNonRealtime())
+            {
+                effectTypesPending_.store(true, std::memory_order_release);
+                continue;
+            }
+        }
         w.setFxEnabled(slot + 1, *p.fxEnabled[slot] > 0.5f);
         w.setFxType(slot + 1, static_cast<int>(*p.fxType[slot]));
         for (int i = 0; i < 4; ++i)
@@ -450,6 +507,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
             synth_.setOsc1PulseWidth(*params_->osc1PulseWidth);
             synth_.setOsc2PulseWidth(*params_->osc2PulseWidth);
+            synth_.setLfo1Waveform(static_cast<int>(*params_->lfo1Waveform));
+            synth_.setLfo1Target(static_cast<int>(*params_->lfo1Target));
             pushCommonParameters(synth_);
 
             // Sample player mix + envelope
@@ -581,23 +640,27 @@ void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
     xml->setAttribute("patchId", patch_.id);
     xml->setAttribute("patchName", patch_.name);
     xml->setAttribute("sample", patch_.sample);
+    if (const auto zones = getZoneEdits(); zones.isNotEmpty())
+        xml->setAttribute("zones", zones);
     if (windowWidth_ > 0)
         xml->setAttribute("windowWidth", windowWidth_);
     copyXmlToBinary(*xml, destData);
 }
 
 // Old host and .osj states predate pulse-width parameters. Insert their
-// defaults before replacing the tree so a previously edited width cannot leak in.
-static juce::ValueTree presetStateWithPulseWidthDefaults(const juce::XmlElement& xml)
+// defaults before replacing the tree so a previously edited value cannot leak
+// in. The same goes for the LFO waveform and target.
+static juce::ValueTree stateWithNewParameterDefaults(const juce::XmlElement& xml)
 {
     auto state = juce::ValueTree::fromXml(xml);
-    for (const auto* id : {"osc1PulseWidth", "osc2PulseWidth"})
+    for (const auto& [id, value] : {std::pair{"osc1PulseWidth", 0.5f}, std::pair{"osc2PulseWidth", 0.5f},
+                                    std::pair{"lfo1Waveform", 0.0f}, std::pair{"lfo1Target", 0.0f}})
     {
         if (!state.getChildWithProperty("id", id).isValid())
         {
             juce::ValueTree param("PARAM");
             param.setProperty("id", id, nullptr);
-            param.setProperty("value", 0.5f, nullptr);
+            param.setProperty("value", value, nullptr);
             state.addChild(param, -1, nullptr);
         }
     }
@@ -631,17 +694,19 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     patch.id = xmlState->getStringAttribute("patchId");
     patch.name = xmlState->getStringAttribute("patchName");
     const auto sample = xmlState->getStringAttribute("sample");
+    const auto zones = xmlState->getStringAttribute("zones");
 
     if (getActiveEditor() == nullptr)
         windowWidth_ = xmlState->getIntAttribute("windowWidth", windowWidth_);
 
     // The stamps describe the patch, they are not parameters.
-    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth"})
+    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth", "zones"})
         xmlState->removeAttribute(attribute);
-    apvts_.replaceState(presetStateWithPulseWidthDefaults(*xmlState));
+    apvts_.replaceState(stateWithNewParameterDefaults(*xmlState));
 
     // The sample set belongs to the patch: load what the state was saved with.
     restoreSample(sample);
+    applyZoneEdits(zones);
     patch.sample = patch_.sample;
     patch_ = patch;
     hasPatch_ = true;
@@ -654,6 +719,10 @@ juce::String OpenSynthProcessor::getSampleSource() const { return patch_.sample;
 
 void OpenSynthProcessor::setSamplePlayer(std::unique_ptr<SamplePlayer> player, const juce::String& source)
 {
+    if (player != nullptr)
+        for (size_t i = 0; i < player->getZones().size(); ++i)
+            player->getZones()[i]->sourceIndex = static_cast<int>(i);
+    zonesEdited_ = false;
     {
         const juce::SpinLock::ScopedLockType lock(modernLock_);
         player = synth_.swapSamplePlayer(std::move(player));
@@ -668,6 +737,56 @@ void OpenSynthProcessor::withSamplePlayerLocked(const std::function<void(SampleP
     const juce::SpinLock::ScopedLockType lock(modernLock_);
     auto* engine = synth_.getEngine();
     fn(engine != nullptr ? engine->getSamplePlayer() : nullptr);
+}
+
+// One entry per zone that is left: [index in the loaded set, root, lowest,
+// highest, velocity from, velocity to, loop].
+juce::String OpenSynthProcessor::getZoneEdits()
+{
+    if (!zonesEdited_)
+        return {};
+    // No lock: zones only change on the message thread, the audio thread reads.
+    juce::Array<juce::var> rows;
+    const auto* player = synth_.getEngine() != nullptr ? synth_.getEngine()->getSamplePlayer() : nullptr;
+    if (player != nullptr)
+        for (const auto& zone : player->getZones())
+            rows.add(juce::Array<juce::var>{zone->sourceIndex, zone->rootNote, zone->minNote, zone->maxNote,
+                                            zone->minVelocity, zone->maxVelocity, zone->loopEnabled ? 1 : 0});
+    return juce::JSON::toString(juce::var(rows), true);
+}
+
+void OpenSynthProcessor::applyZoneEdits(const juce::String& edits)
+{
+    if (edits.isEmpty())
+        return;
+    const auto parsed = juce::JSON::parse(edits);
+    const auto* rows = parsed.getArray();
+    if (rows == nullptr || sampleMissing_)
+        return;
+
+    withSamplePlayerLocked([this, rows](SamplePlayer* player) {
+        if (player == nullptr) return;
+        player->allSoundOff(); // no voice may keep pointing at a zone
+        std::vector<std::unique_ptr<SampleZone>> kept;
+        auto& zones = player->getZones();
+        for (const auto& row : *rows)
+        {
+            const auto* v = row.getArray();
+            if (v == nullptr || v->size() < 7) continue;
+            const int index = (*v)[0];
+            if (index < 0 || index >= static_cast<int>(zones.size()) || zones[static_cast<size_t>(index)] == nullptr) continue;
+            auto zone = std::move(zones[static_cast<size_t>(index)]);
+            zone->rootNote = juce::jlimit(0, 127, static_cast<int>((*v)[1]));
+            zone->minNote = juce::jlimit(0, 127, static_cast<int>((*v)[2]));
+            zone->maxNote = juce::jlimit(0, 127, static_cast<int>((*v)[3]));
+            zone->minVelocity = juce::jlimit(0.0f, 1.0f, static_cast<float>((*v)[4]));
+            zone->maxVelocity = juce::jlimit(0.0f, 1.0f, static_cast<float>((*v)[5]));
+            zone->loopEnabled = static_cast<int>((*v)[6]) != 0;
+            kept.push_back(std::move(zone));
+        }
+        std::swap(zones, kept);
+        zonesEdited_ = true;
+    });
 }
 
 void OpenSynthProcessor::restoreSample(const juce::String& source)
@@ -729,8 +848,9 @@ bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
 
     if (preset.sample.isNotEmpty())
     {
-        if (preset.sample != patch_.sample || sampleMissing_)
+        if (preset.sample != patch_.sample || sampleMissing_ || zonesEdited_ || preset.zones.isNotEmpty())
             restoreSample(preset.sample);
+        applyZoneEdits(preset.zones);
     }
     else if (preset.engine.isNotEmpty() || preset.usesClassicEngine())
     {
@@ -803,7 +923,7 @@ bool OpenSynthProcessor::loadUserPreset(const juce::String& name)
     if (xml != nullptr && xml->hasTagName(apvts_.state.getType()))
     {
         setEngineMode(engineModeForState(*xml));
-        apvts_.replaceState(presetStateWithPulseWidthDefaults(*xml));
+        apvts_.replaceState(stateWithNewParameterDefaults(*xml));
         return true;
     }
     return false;

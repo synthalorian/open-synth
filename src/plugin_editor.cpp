@@ -534,6 +534,43 @@ void RealismPanel::resized()
 
 // ── MpePanel ────────────────────────────────────────────────────────────────
 
+LfoPanel::LfoPanel(juce::AudioProcessorValueTreeState& apvts)
+    : rateKnob_("Rate", SynthColors::hotPink()), depthKnob_("Depth", SynthColors::neonYellow())
+{
+    targetSelector_.addItemList({"Off", "Pitch", "Filter", "Volume"}, 1);
+    waveformSelector_.addItemList({"Sine", "Triangle", "Saw", "Square", "Random", "Smooth random", "Drift"}, 1);
+    targetSelector_.setTitle("LFO target");
+    waveformSelector_.setTitle("LFO waveform");
+    addAndMakeVisible(targetSelector_);
+    addAndMakeVisible(waveformSelector_);
+    addAndMakeVisible(rateKnob_);
+    addAndMakeVisible(depthKnob_);
+
+    targetAttach_ = std::make_unique<MenuAttachment>(apvts, "lfo1Target", targetSelector_);
+    waveformAttach_ = std::make_unique<MenuAttachment>(apvts, "lfo1Waveform", waveformSelector_);
+    rateAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "lfo1Rate", rateKnob_);
+    depthAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "lfo1Depth", depthKnob_);
+}
+
+void LfoPanel::paint(juce::Graphics& g)
+{
+    g.setColour(SynthColors::card());
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    g.setColour(SynthColors::hotPink());
+    g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+    g.drawText("LFO", 12, 8, 120, 20, juce::Justification::left);
+    g.setColour(SynthColors::gridLine());
+    g.drawHorizontalLine(32, 8, getWidth() - 8);
+}
+
+void LfoPanel::resized()
+{
+    const int half = (getWidth() - 30) / 2;
+    targetSelector_.setBounds(12, 38, half, 24);
+    waveformSelector_.setBounds(18 + half, 38, half, 24);
+    layoutKnobRow(*this, {&rateKnob_, &depthKnob_});
+}
+
 MpePanel::MpePanel(juce::AudioProcessorValueTreeState& apvts)
     : apvts_(apvts)
     , bendRangeKnob_("Bend", SynthColors::cyan())
@@ -1628,6 +1665,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
       fx3Panel_(proc.getParameters(), 3),
       arpPanel_(proc.getParameters()),
       realismPanel_(proc.getParameters()),
+      lfoPanel_(proc.getParameters()),
       mpePanel_(proc.getParameters()),
       dbeamPanel_(proc.getParameters()),
       phraseSamplerPanel_(proc),
@@ -1793,6 +1831,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     content_.addAndMakeVisible(fx3Panel_);
     content_.addAndMakeVisible(arpPanel_);
     content_.addAndMakeVisible(realismPanel_);
+    content_.addAndMakeVisible(lfoPanel_);
     content_.addAndMakeVisible(mpePanel_);
     content_.addAndMakeVisible(samplePanel_);
     content_.addAndMakeVisible(dbeamPanel_);
@@ -2021,6 +2060,8 @@ void OpenSynthEditor::timerCallback()
     meters_.setCpuLoad(cpu);
 
     const bool classic = processor_.getEngineMode() == EngineMode::Classic220;
+    lfoPanel_.setEnabled(!classic); // the 2.2.0 engine has no working LFO
+    lfoPanel_.setAlpha(classic ? 0.4f : 1.0f);
     engineLabel_.setText(classic ? "2.2.0 sound" : "Current sound", juce::dontSendNotification);
 
     // Push audio buffer to scope
@@ -2193,7 +2234,7 @@ void OpenSynthEditor::resized()
     };
     row(158, {&osc1Panel_, &osc2Panel_, &filterPanel_, &arpPanel_});
     row(158, {&ampEnvPanel_, &filterEnvPanel_, &fx1Panel_, &fx2Panel_, &fx3Panel_});
-    row(158, {&realismPanel_, &mpePanel_, &dbeamPanel_, &performancePanel_});
+    row(158, {&realismPanel_, &lfoPanel_, &mpePanel_, &dbeamPanel_, &performancePanel_});
 
     auto samples = b.removeFromTop(172);
     b.removeFromTop(gap);
@@ -2964,6 +3005,7 @@ ZoneEditor::ZoneEditor(OpenSynthProcessor& processor, std::function<void()> onCl
             }
         });
         if (removed) {
+            processor_.markZonesEdited();
             selectedZone_ = -1;
             updateSlidersFromZone();
             repaint();
@@ -3034,6 +3076,7 @@ void ZoneEditor::applySlidersToZone()
         zone->minVelocity = static_cast<float>(minVelSlider_.getValue()) / 127.0f;
         zone->maxVelocity = static_cast<float>(maxVelSlider_.getValue()) / 127.0f;
         zone->loopEnabled = loopToggle_.getToggleState();
+        processor_.markZonesEdited();
     });
     repaint();
 }

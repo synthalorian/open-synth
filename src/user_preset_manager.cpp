@@ -20,6 +20,8 @@ juce::var UserPreset::toJSON() const
         obj->setProperty("engine", engine);
     if (sample.isNotEmpty())
         obj->setProperty("sample", sample);
+    if (zones.isNotEmpty())
+        obj->setProperty("zones", zones);
 
     return juce::var(obj);
 }
@@ -43,6 +45,7 @@ std::optional<UserPreset> UserPreset::fromJSON(const juce::var& json)
     preset.creationTime = juce::Time(json.getProperty("creationTime", juce::int64(0)));
     preset.engine = json.getProperty("engine", "").toString();
     preset.sample = json.getProperty("sample", "").toString();
+    preset.zones = json.getProperty("zones", "").toString();
 
     return preset;
 }
@@ -75,7 +78,8 @@ UserPresetManager::UserPresetManager(const juce::File& presetsDirectory)
 // sound), not keep whatever value is currently set.
 bool UserPresetManager::resetsToDefaultWhenMissing(const juce::String& paramID)
 {
-    return paramID == "osc1PulseWidth" || paramID == "osc2PulseWidth";
+    return paramID == "osc1PulseWidth" || paramID == "osc2PulseWidth"
+        || paramID == "lfo1Waveform" || paramID == "lfo1Target";
 }
 
 juce::String UserPresetManager::getParameterKey(const juce::AudioProcessorParameter& param)
@@ -193,7 +197,10 @@ bool UserPresetManager::savePreset(const juce::String& name, const juce::String&
     {
         preset.engine = engineModeName(host->getEngineMode());
         if (host->getEngineMode() == EngineMode::Modern)
+        {
             preset.sample = host->getSampleSource();
+            preset.zones = host->getZoneEdits();
+        }
     }
     else
         preset.engine = engineModeName(EngineMode::Modern);

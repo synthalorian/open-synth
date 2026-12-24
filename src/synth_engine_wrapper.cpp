@@ -214,6 +214,8 @@ void SynthEngineWrapper::setFilterRelease(float ms) { if (engine_) engine_->setF
 
 void SynthEngineWrapper::setLfo1Rate(float hz) { if (engine_) engine_->part(0).lfo1.setRate(hz); }
 void SynthEngineWrapper::setLfo1Depth(float d) { if (engine_) engine_->part(0).lfo1.setDepth(d); }
+void SynthEngineWrapper::setLfo1Waveform(int waveform) { if (engine_) engine_->part(0).lfo1.setWaveform(waveform); }
+void SynthEngineWrapper::setLfo1Target(int target) { if (engine_) engine_->part(0).lfo1.setTarget(target - 1); }
 
 void SynthEngineWrapper::setMasterVolume(float vol) { if (engine_) engine_->setMasterVolume(vol); }
 
@@ -233,6 +235,26 @@ void SynthEngineWrapper::setFxType(int slot, int type)
     // the slot it was chosen for. "None" empties the slot.
     engine_->fxEngine().setSlotProcessor(slot, type == 0 ? nullptr : engine_->createFxProcessor(type));
     engine_->fxEngine().setSlotEnabled(slot, fxSlotEnabled_[slot]);
+}
+
+int SynthEngineWrapper::getFxType(int slot) const
+{
+    if (!engine_ || slot < 1 || slot > 3) return 0;
+    return static_cast<int>(engine_->fxEngine().slotType(slot));
+}
+
+std::unique_ptr<FxProcessor> SynthEngineWrapper::buildFx(int type)
+{
+    if (!engine_ || type <= 0) return nullptr;
+    return std::unique_ptr<FxProcessor>(engine_->createFxProcessor(type));
+}
+
+std::unique_ptr<FxProcessor> SynthEngineWrapper::exchangeFx(int slot, std::unique_ptr<FxProcessor> fx)
+{
+    if (!engine_ || slot < 1 || slot > 3) return fx;
+    std::unique_ptr<FxProcessor> old(engine_->fxEngine().slot(slot).exchange(fx.release()));
+    engine_->fxEngine().setSlotEnabled(slot, fxSlotEnabled_[slot]);
+    return old;
 }
 
 void SynthEngineWrapper::setFxParam(int slot, int param, float value)

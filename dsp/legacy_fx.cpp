@@ -56,8 +56,8 @@ void LegacyFxProcessor::reset() {
     phaserPhase_ = 0.0f;
     flangerPhase_ = 0.0f;
     flangerWritePos_ = 0;
-    phaserState1L_ = phaserState2L_ = 0.0f;
-    phaserState1R_ = phaserState2R_ = 0.0f;
+    std::memset(phaserState_, 0, sizeof(phaserState_));
+    std::memset(phaserLast_, 0, sizeof(phaserLast_));
     compressorEnvelope_ = 1.0f;
     for (int i = 0; i < REVERB_TAPS; i++) {
         reverbPos_[i] = 0;
@@ -280,34 +280,37 @@ void LegacyFxProcessor::processReverb(float& left, float& right, double /*sample
     right = right * (1.0f - reverbMix_) + clamp(wetR, -2.0f, 2.0f) * reverbMix_;
 }
 
-// ── Phaser (stereo 2-stage all-pass) ──────────────────────────────────────────
+// ── Phaser (stereo, four all-pass stages) ─────────────────────────────────────
 
 void LegacyFxProcessor::processPhaser(float& left, float& right, double sampleRate) {
     if (!phaserEnabled_ || phaserMix_ <= 0.0f) return;
 
     phaserPhase_ += static_cast<float>(phaserRate_ / sampleRate);
     if (phaserPhase_ >= 1.0f) phaserPhase_ -= 1.0f;
-    float freq = 200.0f + std::sin(2.0f * M_PI * phaserPhase_) * phaserDepth_ * 1900.0f;
-    float coeff = std::min(static_cast<float>(std::tan(M_PI * freq / sampleRate)), 10.0f);
-    float damp = 1.0f / (1.0f + coeff * phaserFeedback_ * 0.5f);
 
-    // Left channel
-    float inL = left + clamp(phaserState1L_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
-    float outL = phaserState1L_ + coeff * inL;
-    phaserState1L_ = flushFxDenormal(clamp(outL - coeff * phaserState1L_ * damp, -2.0f, 2.0f));
-    inL = outL + clamp(phaserState2L_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
-    outL = phaserState2L_ + coeff * inL;
-    phaserState2L_ = flushFxDenormal(clamp(outL - coeff * phaserState2L_ * damp, -2.0f, 2.0f));
-    left = flushFxDenormal(left * (1.0f - phaserMix_) + clamp(outL, -2.0f, 2.0f) * phaserMix_);
+    // Sweep around 700 Hz, up to two octaves each way.
+    const float sweep = std::sin(2.0f * static_cast<float>(M_PI) * phaserPhase_) * clamp(phaserDepth_, 0.0f, 1.0f);
+    const float freq = std::min(700.0f * std::exp2(2.0f * sweep), static_cast<float>(sampleRate) * 0.45f);
+    const float t = std::tan(static_cast<float>(M_PI) * freq / static_cast<float>(sampleRate));
+    const float a = (t - 1.0f) / (t + 1.0f);
 
-    // Right channel
-    float inR = right + clamp(phaserState1R_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
-    float outR = phaserState1R_ + coeff * inR;
-    phaserState1R_ = flushFxDenormal(clamp(outR - coeff * phaserState1R_ * damp, -2.0f, 2.0f));
-    inR = outR + clamp(phaserState2R_, -2.0f, 2.0f) * phaserFeedback_ * 0.3f;
-    outR = phaserState2R_ + coeff * inR;
-    phaserState2R_ = flushFxDenormal(clamp(outR - coeff * phaserState2R_ * damp, -2.0f, 2.0f));
-    right = flushFxDenormal(right * (1.0f - phaserMix_) + clamp(outR, -2.0f, 2.0f) * phaserMix_);
+    // All-pass stages pass every frequency at the same level; the input is
+    // scaled so that feedback adds colour, not loudness.
+    const float feedback = clamp(phaserFeedback_, 0.0f, 1.0f) * 0.7f;
+    const float inputGain = std::sqrt(1.0f - feedback * feedback);
+
+    float* channels[2] = {&left, &right};
+    for (int ch = 0; ch < 2; ++ch) {
+        const float dry = *channels[ch];
+        float x = dry * inputGain + phaserLast_[ch] * feedback;
+        for (float& state : phaserState_[ch]) {
+            const float y = a * x + state;
+            state = flushFxDenormal(x - a * y);
+            x = y;
+        }
+        phaserLast_[ch] = flushFxDenormal(x);
+        *channels[ch] = flushFxDenormal(dry * (1.0f - phaserMix_) + x * phaserMix_);
+    }
 }
 
 // ── Flanger (stereo delay lines) ──────────────────────────────────────────────
