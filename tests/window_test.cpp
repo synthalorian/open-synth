@@ -1,4 +1,4 @@
-// Window tests, without a display: opens the real editor component.
+// Window tests, no display needed (except for the save dialog): opens the real editor component.
 //
 //   - every control lies fully inside its panel and no two controls overlap
 //   - the layout is the same at every window size (it is scaled as a whole)
@@ -406,19 +406,31 @@ int main(int argc, char** argv)
             });
             steps.push_back(closeWindow);
         }
-        // "Save Preset" is still open when the window goes away: Save must not touch it
-        steps.push_back([&] {
-            openWindow();
-            auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
-            CHECK(browser != nullptr && browser->onSavePresetRequested);
-            if (browser != nullptr && browser->onSavePresetRequested) browser->onSavePresetRequested();
-            CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 1);
-        });
-        steps.push_back([&] {
-            closeWindow();
-            if (auto* dialog = juce::ModalComponentManager::getInstance()->getModalComponent(0)) dialog->exitModalState(1);
-        });
-        steps.push_back([&] { CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0); });
+        // "Save Preset" is still open when the window goes away: Save must not touch it.
+        // JUCE cannot make a dialog without a screen, and the Linux CI runner has none.
+        // Windows and macOS always check this. (A bare Xvfb is no help: JUCE's dialog
+        // also needs a window manager.)
+       #if JUCE_LINUX
+        const bool hasScreen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr;
+       #else
+        const bool hasScreen = true;
+       #endif
+        std::printf("save dialog after closing the window: %s\n", hasScreen ? "checked" : "SKIPPED, no screen");
+        if (hasScreen)
+        {
+            steps.push_back([&] {
+                openWindow();
+                auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+                CHECK(browser != nullptr && browser->onSavePresetRequested);
+                if (browser != nullptr && browser->onSavePresetRequested) browser->onSavePresetRequested();
+                CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 1);
+            });
+            steps.push_back([&] {
+                closeWindow();
+                if (auto* dialog = juce::ModalComponentManager::getInstance()->getModalComponent(0)) dialog->exitModalState(1);
+            });
+            steps.push_back([&] { CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0); });
+        }
         steps.push_back([&] {
             if (pictureEditor == nullptr) return;
             const auto image = pictureEditor->createComponentSnapshot(pictureEditor->getLocalBounds());
