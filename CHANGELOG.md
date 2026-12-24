@@ -4,6 +4,8 @@ All notable changes to Open Synth are documented here.
 
 ## [Unreleased]
 
+## [2.4.0] — not released yet
+
 ### Added
 - **The 2.2.0 sound for presets made with it**: user presets and projects without an engine mark, such as the Neon Noir, Deep Space Drift and Sunrise Drive packs, play on a frozen copy of the 2.2.0 engine and sound like their previews. Factory presets and new patches use the current engine; the header shows which one is playing. Presets with a sample layer always use the current engine. See `docs/PACK_SOUND_LOCK.md`.
 - The window can be resized, and its size is kept with the project. There is a master volume control, and the Performance panel is visible.
@@ -23,16 +25,29 @@ All notable changes to Open Synth are documented here.
 - Opening the plugin window no longer changes the sound of a saved project, and the project remembers its preset and samples.
 - The effect menus select the effect they name, and the arpeggiator menu lists all 20 patterns.
 - The basic effects (Chorus, Delay, Reverb, Phaser, Flanger, Compressor, Drive) follow their ON box and knobs.
+- After loading a project the plugin tells the host to read all values again, so the host's own controls no longer show old ones (CLAP).
+- Changing only the samples or their zones marks the project as changed, so the host asks to save it.
 - Notes start at their exact position instead of at the start of the audio block, and changing the sample rate no longer detunes the synth.
 - Black keys are drawn and can be played with the mouse. Knobs show their position in their range, and labels are no longer cut off.
 - Closing the window while audio is running no longer risks a crash.
+- Closing the plugin window while "Save Preset" is open, then pressing Save, no longer crashes.
+- The window no longer leaks memory with every preset it loads.
 - The Linux uninstaller removes only the files it installed. It used to delete all of `~/.clap/samples`, and the Windows one all of `Common Files\CLAP\samples`, including other products' files.
 - Completed FX factory creation and descriptor/normalized-parameter contracts, implemented full-parallel routing and master mix, and corrected EQ/Resonant Filter/Parametric EQ instability.
 - Corrected Rotary mix/dry-stereo handling, removed Overdrive/Octaver DC and unbounded state, prevented the legacy Compressor's 0 dB threshold singularity, and flushed denormal FX tails.
 
 ### Changed
 - The Linux and Windows installers install the sample library once instead of three times (about 860 MB less).
-- **License changed from Apache-2.0 to AGPL-3.0-only** as of the next release, because JUCE is used under its AGPLv3 option. Releases up to and including 2.3.0 remain under Apache-2.0. Third-party licenses are listed in the new NOTICE file.
+- **License changed from Apache-2.0 to AGPL-3.0-only** as of this release, because JUCE is used under its AGPLv3 option. Releases up to and including 2.3.0 remain under Apache-2.0. Third-party licenses are listed in the new NOTICE file.
+
+### Known limitations
+- Presets on the 2.2.0 engine keep that engine's behaviour, including an effect type change that is built on the audio thread.
+- The instrument realism values in the factory presets are not used yet.
+- Automated tests run on Linux, Windows and macOS; the plugins have not been tested by hand in a DAW on Windows or macOS.
+- Many factory presets were generated with old waveform numbers and use a different waveform than their names suggest.
+
+### Downloads are unsigned
+Windows SmartScreen: click **More info**, then **Run anyway**. macOS Gatekeeper: right-click the .pkg and choose **Open**, or run `xattr -dr com.apple.quarantine` on the installed bundles. See the README for details. Check downloads with `sha256sum -c SHA256SUMS --ignore-missing`.
 
 ## [2.3.0] — 2026-10-23
 

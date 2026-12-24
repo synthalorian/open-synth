@@ -2148,9 +2148,11 @@ void OpenSynthEditor::saveCurrentPreset()
     alert->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
-    alert->enterModalState(true, juce::ModalCallbackFunction::create([this, alert](int result)
+    alert->enterModalState(true, juce::ModalCallbackFunction::create(
+        [this, alert, window = juce::Component::SafePointer<OpenSynthEditor>(this)](int result)
     {
-        if (result == 1)
+        // The plugin window may have been closed while the dialog was open.
+        if (result == 1 && window != nullptr)
         {
             juce::String name = alert->getTextEditorContents("name").trim();
             if (name.isNotEmpty())
@@ -2163,8 +2165,7 @@ void OpenSynthEditor::saveCurrentPreset()
                 }
             }
         }
-        delete alert;
-    }), true);
+    }), true); // deletes the dialog
 }
 
 void OpenSynthEditor::showUndoFeedback(const juce::String& text)
@@ -2771,23 +2772,27 @@ void SamplePanel::rebuildZoneList()
     int zoneCount = player ? player->zoneCount() : 0;
     zoneCountLabel_.setText("Zones: " + juce::String(zoneCount), juce::dontSendNotification);
 
+    // The rows belong to zoneLabels_; clearing it above took them off the list.
+    auto addRow = [this](const juce::String& text, juce::Colour colour) {
+        zoneLabels_.push_back(std::make_unique<juce::Label>());
+        auto* label = zoneLabels_.back().get();
+        label->setText(text, juce::dontSendNotification);
+        label->setFont(juce::Font(juce::FontOptions(10.0f)));
+        label->setColour(juce::Label::textColourId, colour);
+        zoneContainer_.addAndMakeVisible(label);
+        return label;
+    };
+
     if (!player || zoneCount == 0)
     {
-        zoneContainer_.removeAllChildren();
         zoneContainer_.setSize(zoneViewport_.getWidth() - 4, 20);
-        auto* emptyLabel = new juce::Label();
-        emptyLabel->setText("No zones loaded", juce::dontSendNotification);
-        emptyLabel->setFont(juce::Font(juce::FontOptions(10.0f)));
-        emptyLabel->setColour(juce::Label::textColourId, SynthColors::textDim());
-        zoneContainer_.addAndMakeVisible(emptyLabel);
-        emptyLabel->setBounds(4, 2, zoneContainer_.getWidth() - 8, 16);
+        addRow("No zones loaded", SynthColors::textDim())->setBounds(4, 2, zoneContainer_.getWidth() - 8, 16);
         return;
     }
 
     int rowH = 18;
     int totalH = zoneCount * rowH + 4;
     zoneContainer_.setSize(zoneViewport_.getWidth() - 4, totalH);
-    zoneContainer_.removeAllChildren();
 
     int y = 2;
     for (const auto& zone : player->getZones())
@@ -2821,12 +2826,7 @@ void SamplePanel::rebuildZoneList()
             + (zone->isReleaseSample ? " | REL" : "")
             + (zone->startOffset > 0 ? " | Off:" + juce::String(zone->startOffset) : "");
 
-        auto* label = new juce::Label();
-        label->setText(text, juce::dontSendNotification);
-        label->setFont(juce::Font(juce::FontOptions(10.0f)));
-        label->setColour(juce::Label::textColourId, SynthColors::text());
-        zoneContainer_.addAndMakeVisible(label);
-        label->setBounds(4, y, zoneContainer_.getWidth() - 8, rowH);
+        addRow(text, SynthColors::text())->setBounds(4, y, zoneContainer_.getWidth() - 8, rowH);
         y += rowH;
     }
 
@@ -2837,12 +2837,7 @@ void SamplePanel::rebuildZoneList()
             + " | " + juce::MidiMessage::getMidiNoteName(zone->minNote, true, true, 3)
             + "-" + juce::MidiMessage::getMidiNoteName(zone->maxNote, true, true, 3);
 
-        auto* label = new juce::Label();
-        label->setText(text, juce::dontSendNotification);
-        label->setFont(juce::Font(juce::FontOptions(10.0f)));
-        label->setColour(juce::Label::textColourId, SynthColors::danger());
-        zoneContainer_.addAndMakeVisible(label);
-        label->setBounds(4, y, zoneContainer_.getWidth() - 8, rowH);
+        addRow(text, SynthColors::danger())->setBounds(4, y, zoneContainer_.getWidth() - 8, rowH);
         y += rowH;
     }
 }

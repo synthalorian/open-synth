@@ -154,7 +154,6 @@ jobs:
 
       - name: Run window test
         # Opens the editor component without a display.
-        if: runner.os == 'Linux'
         shell: bash
         run: ctest --test-dir build -C Release -R window_test --output-on-failure
 
