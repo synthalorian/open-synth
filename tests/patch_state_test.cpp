@@ -220,6 +220,19 @@ int main()
                 CHECK(other.getPatchInfo().name == "With Sample");
             }
 
+        // a pack-style preset (no stamp, no sample layer) lets the samples go
+        {
+            UserPreset plain;
+            plain.name = "Plain";
+            OpenSynthProcessor scratch;
+            sawPatch(scratch);
+            plain.parameterValues = UserPresetManager::captureParameters(scratch.getParameters().processor.getParameters());
+            CHECK(dst.applyUserPreset(plain));
+            CHECK(dst.getEngineMode() == EngineMode::Classic220);
+            CHECK(zoneCount(dst) == 0);
+            CHECK(dst.getSampleSource().isEmpty());
+        }
+
         // clearing removes it from the patch and the project
         src.clearSample();
         CHECK(zoneCount(src) == 0);

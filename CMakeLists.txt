@@ -522,6 +522,22 @@ target_compile_definitions(patch_state_test PRIVATE
     JUCE_USE_CURL=0
 )
 
+# ── Window (layout, patch safety, closing while audio runs) ─────────────────
+add_executable(window_test
+    tests/window_test.cpp
+)
+target_include_directories(window_test PRIVATE src dsp include)
+target_link_libraries(window_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+)
+target_compile_definitions(window_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
 # ── Pack sound lock (paid preset packs vs their shipped previews) ───────────
 # Not in ctest: the packs are not in this repository. See docs/PACK_SOUND_LOCK.md.
 add_executable(pack_sound_lock
@@ -593,7 +609,7 @@ target_link_libraries(pulse_width_test PRIVATE
 target_compile_definitions(pulse_width_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 enable_testing()
-foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test patch_state_test)
+foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test patch_state_test window_test)
     add_test(NAME ${test_target} COMMAND ${test_target})
     set_tests_properties(${test_target} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 180)

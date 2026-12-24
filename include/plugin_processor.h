@@ -71,6 +71,10 @@ public:
     // reference is kept, so the project still finds it once it is back.
     bool isSampleMissing() const { return sampleMissing_; }
 
+    // Window width, kept with the project. 0 until a window was shown.
+    int getWindowWidth() const { return windowWidth_; }
+    void setWindowWidth(int width) { windowWidth_ = width; }
+
     // Meters for the window, from whichever engine is playing.
     int getActiveVoiceCount() const { return meterVoices_.load(std::memory_order_relaxed); }
     float getCpuLoad() const { return meterCpu_.load(std::memory_order_relaxed); }
@@ -161,6 +165,7 @@ private:
     PatchInfo patch_;
     bool hasPatch_ = false;
     bool sampleMissing_ = false;
+    int windowWidth_ = 0;
 
     std::atomic<int> meterVoices_{0};
     std::atomic<float> meterCpu_{0.0f};

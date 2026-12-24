@@ -574,6 +574,8 @@ void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
     xml->setAttribute("patchId", patch_.id);
     xml->setAttribute("patchName", patch_.name);
     xml->setAttribute("sample", patch_.sample);
+    if (windowWidth_ > 0)
+        xml->setAttribute("windowWidth", windowWidth_);
     copyXmlToBinary(*xml, destData);
 }
 
@@ -623,8 +625,11 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     patch.name = xmlState->getStringAttribute("patchName");
     const auto sample = xmlState->getStringAttribute("sample");
 
+    if (getActiveEditor() == nullptr)
+        windowWidth_ = xmlState->getIntAttribute("windowWidth", windowWidth_);
+
     // The stamps describe the patch, they are not parameters.
-    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample"})
+    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth"})
         xmlState->removeAttribute(attribute);
     apvts_.replaceState(presetStateWithPulseWidthDefaults(*xmlState));
 
@@ -720,13 +725,14 @@ bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
         if (preset.sample != patch_.sample || sampleMissing_)
             restoreSample(preset.sample);
     }
-    else if (preset.engine.isNotEmpty())
+    else if (preset.engine.isNotEmpty() || preset.usesClassicEngine())
     {
-        // Saved by this version without samples.
+        // Saved by this version without samples, or for the classic engine,
+        // which has no sample layer.
         setSamplePlayer(nullptr, {});
     }
-    // else: a 2.3.0-or-older preset. It never said which samples it wants,
-    // so whatever is loaded stays, as it did then.
+    // else: a 2.3.0-or-older preset with a sample layer. It never said which
+    // samples it wants, so whatever is loaded stays, as it did then.
 
     patch_.kind = PatchInfo::Kind::User;
     patch_.id = {};

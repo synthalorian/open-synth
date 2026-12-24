@@ -5,6 +5,7 @@
 #include "user_preset_manager.h"
 #include "fx_engine.h"
 #include "synth_engine.h"
+#include "arpeggiator.h"
 
 namespace opensynth {
 
@@ -24,7 +25,8 @@ SynthKnob::SynthKnob(const juce::String& name, juce::Colour accent)
 void SynthKnob::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    float size = juce::jmin(bounds.getWidth(), bounds.getHeight()) - 10.0f;
+    const auto labelRow = bounds.removeFromBottom(14.0f);
+    float size = juce::jmin(bounds.getWidth(), bounds.getHeight()) - 12.0f;
     float cx = bounds.getCentreX();
     float cy = bounds.getCentreY();
     float radius = size * 0.5f;
@@ -42,17 +44,19 @@ void SynthKnob::paint(juce::Graphics& g)
     g.setColour(accent_.withAlpha(0.4f));
     g.drawEllipse(cx - radius, cy - radius, size, size, 1.5f);
 
-    float value = (float)getValue();
+    float value = (float)valueToProportionOfLength(getValue());
     float startAngle = 2.356f;
     float endAngle = startAngle + value * 4.712f;
 
+    // Path arcs are measured from the top, the dot below from the x axis.
+    const float quarter = juce::MathConstants<float>::halfPi;
     juce::Path arc;
-    arc.addCentredArc(cx, cy, radius - 3, radius - 3, 0.0f, startAngle, endAngle, true);
+    arc.addCentredArc(cx, cy, radius - 3, radius - 3, 0.0f, startAngle + quarter, endAngle + quarter, true);
     g.setColour(accent_);
     g.strokePath(arc, juce::PathStrokeType(4.0f));
 
     juce::Path arcDim;
-    arcDim.addCentredArc(cx, cy, radius - 3, radius - 3, 0.0f, endAngle, startAngle + 4.712f, true);
+    arcDim.addCentredArc(cx, cy, radius - 3, radius - 3, 0.0f, endAngle + quarter, startAngle + 4.712f + quarter, true);
     g.setColour(SynthColors::gridLine());
     g.strokePath(arcDim, juce::PathStrokeType(2.0f));
 
@@ -65,7 +69,7 @@ void SynthKnob::paint(juce::Graphics& g)
 
     g.setColour(SynthColors::textDim());
     g.setFont(juce::Font(juce::FontOptions(10.0f)));
-    g.drawText(name_, cx - radius, cy + radius + 4, size, 14, juce::Justification::centred);
+    g.drawFittedText(name_, labelRow.toNearestInt(), juce::Justification::centred, 1, 0.7f);
 
     // Value display centered inside the knob
     float val = static_cast<float>(getValue());
@@ -88,6 +92,22 @@ void SynthKnob::paint(juce::Graphics& g)
 }
 
 void SynthKnob::resized() {}
+
+// Spread knobs evenly over the panel, below its title and selector row.
+static void layoutKnobRow(const juce::Component& panel, std::initializer_list<juce::Component*> knobs, int top = 66)
+{
+    const int count = static_cast<int>(knobs.size());
+    if (count == 0) return;
+    const int gap = 6;
+    const int width = (panel.getWidth() - 24 - gap * (count - 1)) / count;
+    const int height = juce::jmin(panel.getHeight() - top - 8, 84);
+    int x = 12;
+    for (auto* knob : knobs)
+    {
+        knob->setBounds(x, top, width, height);
+        x += width + gap;
+    }
+}
 
 // ── OscPanel ────────────────────────────────────────────────────────────────
 
@@ -155,14 +175,8 @@ void OscPanel::paint(juce::Graphics& g)
 
 void OscPanel::resized()
 {
-    int gap = 8;
-    int knobSize = juce::jlimit(40, 56, (getWidth() - 24 - 3 * gap) / 4);
-    waveformSelector_.setBounds(12, 36, 140, 24);
-    int x = 12, y = 68;
-    octaveKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    detuneKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    volumeKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    pulseWidthKnob_.setBounds(x, y, knobSize, knobSize + 16);
+    waveformSelector_.setBounds(12, 38, getWidth() - 24, 24);
+    layoutKnobRow(*this, {&octaveKnob_, &detuneKnob_, &volumeKnob_, &pulseWidthKnob_});
 }
 
 // ── FilterPanel ─────────────────────────────────────────────────────────────
@@ -202,11 +216,7 @@ void FilterPanel::paint(juce::Graphics& g)
 
 void FilterPanel::resized()
 {
-    int knobSize = 56, gap = 8, x = 12, y = 68;
-    cutoffKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    resonanceKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    envAmtKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    driveKnob_.setBounds(x, y, knobSize, knobSize + 16);
+    layoutKnobRow(*this, {&cutoffKnob_, &resonanceKnob_, &envAmtKnob_, &driveKnob_}, 52);
 }
 
 // ── EnvelopePanel ───────────────────────────────────────────────────────────
@@ -247,11 +257,7 @@ void EnvelopePanel::paint(juce::Graphics& g)
 
 void EnvelopePanel::resized()
 {
-    int knobSize = 56, gap = 8, x = 12, y = 68;
-    attackKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    decayKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    sustainKnob_.setBounds(x, y, knobSize, knobSize + 16); x += knobSize + gap;
-    releaseKnob_.setBounds(x, y, knobSize, knobSize + 16);
+    layoutKnobRow(*this, {&attackKnob_, &decayKnob_, &sustainKnob_, &releaseKnob_}, 52);
 }
 
 // ── FxSlotPanel ─────────────────────────────────────────────────────────────
@@ -274,8 +280,8 @@ FxSlotPanel::FxSlotPanel(juce::AudioProcessorValueTreeState& apvts, int slotInde
     juce::String prefix = "fx" + juce::String(slotIndex);
     enabledAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         apvts_, prefix + "Enabled", enabledButton_);
-    typeAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts_, prefix + "Type", typeSelector_);
+    typeAttach_ = std::make_unique<MenuAttachment>(apvts_, prefix + "Type", typeSelector_);
+    typeAttach_->onValueShown = [this](int type) { updateParamLabels(type); };
 
     for (int i = 0; i < 4; ++i)
     {
@@ -283,13 +289,8 @@ FxSlotPanel::FxSlotPanel(juce::AudioProcessorValueTreeState& apvts, int slotInde
             apvts_, prefix + "Param" + juce::String(i), paramKnobs_[i]);
     }
 
-    // Update knob labels when FX type changes
-    typeSelector_.onChange = [this]() {
-        updateParamLabels(typeSelector_.getSelectedItemIndex());
-    };
-
     // Initialize knob labels from current type
-    updateParamLabels(typeSelector_.getSelectedItemIndex());
+    updateParamLabels(typeSelector_.getSelectedId() - 1);
 }
 
 void FxSlotPanel::populateFxTypes()
@@ -399,15 +400,9 @@ void FxSlotPanel::paint(juce::Graphics& g)
 
 void FxSlotPanel::resized()
 {
-    enabledButton_.setBounds(12, 36, 50, 24);
-    typeSelector_.setBounds(68, 36, 120, 24);
-
-    int knobSize = 48, gap = 6, x = 12, y = 68;
-    for (auto& knob : paramKnobs_)
-    {
-        knob.setBounds(x, y, knobSize, knobSize + 14);
-        x += knobSize + gap;
-    }
+    enabledButton_.setBounds(12, 38, 54, 24);
+    typeSelector_.setBounds(70, 38, getWidth() - 82, 24);
+    layoutKnobRow(*this, {&paramKnobs_[0], &paramKnobs_[1], &paramKnobs_[2], &paramKnobs_[3]});
 }
 
 void FxSlotPanel::updateParamLabels(int fxTypeId)
@@ -442,12 +437,10 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& apvts)
     enabledButton_.setColour(juce::ToggleButton::tickColourId, SynthColors::neonPurple());
     addAndMakeVisible(enabledButton_);
 
-    patternSelector_.addItemList({"Up", "Down", "Up/Down", "Random", "Chord",
-        "Down/Up", "Played Order", "Ping Pong", "Ping Pong Rev",
-        "2-Oct Up", "2-Oct Down", "2-Oct Up/Down",
-        "3-Oct Up", "3-Oct Down", "3-Oct Up/Down",
-        "Oct Jump Up", "Oct Jump Down",
-        "Fifth Up", "Fifth Down", "Fifth Up/Down"}, 1);
+    // The parameter reaches further (0-159), but only these are defined.
+    const Arpeggiator names;
+    for (int i = 0; i < Arpeggiator::PATTERN_COUNT_BUILTIN; ++i)
+        patternSelector_.addItem(names.patternName(i), i + 1);
     addAndMakeVisible(patternSelector_);
 
     addAndMakeVisible(tempoKnob_);
@@ -457,8 +450,7 @@ ArpPanel::ArpPanel(juce::AudioProcessorValueTreeState& apvts)
 
     enabledAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         apvts_, "arpEnabled", enabledButton_);
-    patternAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        apvts_, "arpPattern", patternSelector_);
+    patternAttach_ = std::make_unique<MenuAttachment>(apvts_, "arpPattern", patternSelector_);
     tempoAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         apvts_, "arpTempo", tempoKnob_);
     gateAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -482,14 +474,9 @@ void ArpPanel::paint(juce::Graphics& g)
 
 void ArpPanel::resized()
 {
-    enabledButton_.setBounds(12, 36, 70, 24);
-    patternSelector_.setBounds(88, 36, 100, 24);
-
-    int knobSize = 48, gap = 6, x = 12, y = 68;
-    tempoKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    gateKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    swingKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    octaveKnob_.setBounds(x, y, knobSize, knobSize + 14);
+    enabledButton_.setBounds(12, 38, 82, 24);
+    patternSelector_.setBounds(98, 38, getWidth() - 110, 24);
+    layoutKnobRow(*this, {&tempoKnob_, &gateKnob_, &swingKnob_, &octaveKnob_});
 }
 
 // ── RealismPanel ────────────────────────────────────────────────────────────
@@ -539,14 +526,10 @@ void RealismPanel::paint(juce::Graphics& g)
 
 void RealismPanel::resized()
 {
-    bodyTypeSelector_.setBounds(12, 36, 110, 24);
-    attackCurveSelector_.setBounds(128, 36, 120, 24);
-
-    int knobSize = 48, gap = 6, x = 12, y = 68;
-    bodyMixKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    clickMixKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    sympatheticKnob_.setBounds(x, y, knobSize, knobSize + 14); x += knobSize + gap;
-    brightnessKnob_.setBounds(x, y, knobSize, knobSize + 14);
+    const int half = (getWidth() - 30) / 2;
+    bodyTypeSelector_.setBounds(12, 38, half, 24);
+    attackCurveSelector_.setBounds(18 + half, 38, half, 24);
+    layoutKnobRow(*this, {&bodyMixKnob_, &clickMixKnob_, &sympatheticKnob_, &brightnessKnob_});
 }
 
 // ── MpePanel ────────────────────────────────────────────────────────────────
@@ -579,14 +562,16 @@ void MpePanel::paint(juce::Graphics& g)
 
     g.setColour(SynthColors::cyan());
     g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-    g.drawText("MPE", b.removeFromTop(28).reduced(8, 0), juce::Justification::centredLeft);
+    g.drawText("MPE", 12, 8, 120, 20, juce::Justification::left);
+    g.setColour(SynthColors::gridLine());
+    g.drawHorizontalLine(32, 8, getWidth() - 8);
 }
 
 void MpePanel::resized()
 {
-    enableButton_.setBounds(12, 36, 60, 24);
-    zoneSelector_.setBounds(78, 36, 110, 24);
-    bendRangeKnob_.setBounds(196, 28, 48, 48 + 14);
+    enableButton_.setBounds(12, 38, 60, 24);
+    zoneSelector_.setBounds(78, 38, getWidth() - 90, 24);
+    bendRangeKnob_.setBounds(12, 66, 76, juce::jmin(getHeight() - 74, 84));
 }
 
 // ── PerformanceMeter ────────────────────────────────────────────────────────
@@ -1464,7 +1449,7 @@ juce::Rectangle<float> PianoKeyboard::getBlackKeyRect(int note) const
     auto whiteRect = getWhiteKeyRect(note - 1);
     float blackWidth = whiteRect.getWidth() * 0.6f;
     float blackHeight = getHeight() * 0.6f;
-    return { whiteRect.getRight() - blackWidth * 0.5f, (float)getY(), blackWidth, blackHeight };
+    return { whiteRect.getRight() - blackWidth * 0.5f, 0.0f, blackWidth, blackHeight };
 }
 
 int PianoKeyboard::getNoteAtPosition(juce::Point<int> pos) const
@@ -1645,8 +1630,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
       performancePanel_(proc.getParameters()),
       keyboard_(proc)
 {
-    setSize(1400, 900);
-    setResizable(false, false);
+    addAndMakeVisible(content_);
 
     // ── Blackshield default LookAndFeel colour scheme ─────────────────
     auto& laf = getLookAndFeel();
@@ -1682,20 +1666,20 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     titleLabel_.setText("Open Synth", juce::dontSendNotification);
     titleLabel_.setFont(juce::Font(juce::FontOptions(28.0f, juce::Font::bold)));
     titleLabel_.setColour(juce::Label::textColourId, SynthColors::neonPurple());
-    addAndMakeVisible(titleLabel_);
+    content_.addAndMakeVisible(titleLabel_);
 
     // Header buttons
     presetButton_.setButtonText("Presets");
     presetButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
     presetButton_.setColour(juce::TextButton::textColourOffId, SynthColors::hotPink());
     presetButton_.onClick = [this]() { showPresetBrowser(); };
-    addAndMakeVisible(presetButton_);
+    content_.addAndMakeVisible(presetButton_);
 
     setlistButton_.setButtonText("Setlist");
     setlistButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
     setlistButton_.setColour(juce::TextButton::textColourOffId, SynthColors::cyan());
     setlistButton_.onClick = [this]() { showSetlistMode(); };
-    addAndMakeVisible(setlistButton_);
+    content_.addAndMakeVisible(setlistButton_);
 
     undoButton_.setButtonText("Undo");
     undoButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
@@ -1704,7 +1688,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         processor_.getUndoManager().undo();
         showUndoFeedback("Undo");
     };
-    addAndMakeVisible(undoButton_);
+    content_.addAndMakeVisible(undoButton_);
 
     redoButton_.setButtonText("Redo");
     redoButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
@@ -1713,14 +1697,14 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         processor_.getUndoManager().redo();
         showUndoFeedback("Redo");
     };
-    addAndMakeVisible(redoButton_);
+    content_.addAndMakeVisible(redoButton_);
 
     // Undo feedback label
     undoFeedbackLabel_.setText("", juce::dontSendNotification);
     undoFeedbackLabel_.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
     undoFeedbackLabel_.setColour(juce::Label::textColourId, SynthColors::neonYellow());
     undoFeedbackLabel_.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(undoFeedbackLabel_);
+    content_.addAndMakeVisible(undoFeedbackLabel_);
 
     // Setlist overlay
     setlistOverlay_.onSlotSelected = [this](int slotIndex) {
@@ -1740,14 +1724,14 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         juce::String currentName = titleLabel_.getText();
         setlistOverlay_.assignPresetToSlot(slotIndex, currentName);
     };
-    addChildComponent(setlistOverlay_);
+    content_.addChildComponent(setlistOverlay_);
 
     // Favorites bar
     favorites_.onPresetSelected = [this](int idx) {
         if (idx >= 0 && idx < kNumFullPresets)
             loadPresetByIndex(idx);
     };
-    addAndMakeVisible(favorites_);
+    content_.addAndMakeVisible(favorites_);
 
     // Preset browser callback
     presetBrowser_.onPresetSelected = [this](int presetIndex) {
@@ -1771,33 +1755,51 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         presetBrowser_.setVisible(false);
     };
 
+    // Master volume and engine badge
+    masterLabel_.setText("Master", juce::dontSendNotification);
+    masterLabel_.setFont(juce::Font(juce::FontOptions(12.0f)));
+    masterLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
+    masterLabel_.setJustificationType(juce::Justification::centredRight);
+    content_.addAndMakeVisible(masterLabel_);
+    masterSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
+    masterSlider_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 20);
+    masterSlider_.setTitle("Master volume");
+    content_.addAndMakeVisible(masterSlider_);
+    masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        proc.getParameters(), "masterVolume", masterSlider_);
+
+    engineLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
+    engineLabel_.setJustificationType(juce::Justification::centred);
+    engineLabel_.setColour(juce::Label::textColourId, SynthColors::cyan());
+    content_.addAndMakeVisible(engineLabel_);
+
     // Meters + Scope
-    addAndMakeVisible(meters_);
-    addAndMakeVisible(scope_);
+    content_.addAndMakeVisible(meters_);
+    content_.addAndMakeVisible(scope_);
 
     // Panels
-    addAndMakeVisible(osc1Panel_);
-    addAndMakeVisible(osc2Panel_);
-    addAndMakeVisible(filterPanel_);
-    addAndMakeVisible(ampEnvPanel_);
-    addAndMakeVisible(filterEnvPanel_);
-    addAndMakeVisible(fx1Panel_);
-    addAndMakeVisible(fx2Panel_);
-    addAndMakeVisible(fx3Panel_);
-    addAndMakeVisible(arpPanel_);
-    addAndMakeVisible(realismPanel_);
-    addAndMakeVisible(mpePanel_);
-    addAndMakeVisible(samplePanel_);
-    addAndMakeVisible(dbeamPanel_);
-    addAndMakeVisible(phraseSamplerPanel_);
-    addAndMakeVisible(performancePanel_);
-    addAndMakeVisible(keyboard_);
-    addAndMakeVisible(waveformDisplay_);
+    content_.addAndMakeVisible(osc1Panel_);
+    content_.addAndMakeVisible(osc2Panel_);
+    content_.addAndMakeVisible(filterPanel_);
+    content_.addAndMakeVisible(ampEnvPanel_);
+    content_.addAndMakeVisible(filterEnvPanel_);
+    content_.addAndMakeVisible(fx1Panel_);
+    content_.addAndMakeVisible(fx2Panel_);
+    content_.addAndMakeVisible(fx3Panel_);
+    content_.addAndMakeVisible(arpPanel_);
+    content_.addAndMakeVisible(realismPanel_);
+    content_.addAndMakeVisible(mpePanel_);
+    content_.addAndMakeVisible(samplePanel_);
+    content_.addAndMakeVisible(dbeamPanel_);
+    content_.addAndMakeVisible(phraseSamplerPanel_);
+    content_.addAndMakeVisible(performancePanel_);
+    content_.addAndMakeVisible(keyboard_);
+    content_.addAndMakeVisible(waveformDisplay_);
     proc.setWaveformDisplay(&waveformDisplay_);
 
     // Overlays (initially hidden)
-    addChildComponent(presetBrowser_);
-    addChildComponent(splitOverlay_);
+    content_.addChildComponent(presetBrowser_);
+    content_.addChildComponent(splitOverlay_);
 
     splitOverlay_.onSplitChanged = [this](int note)
     {
@@ -1866,6 +1868,25 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
             break;
         }
     };
+
+    // The layout is drawn at a fixed design size and scaled to the window,
+    // so every control stays visible at any size.
+    setResizable(true, true);
+    getConstrainer()->setFixedAspectRatio((double)kDesignWidth / kDesignHeight);
+    setResizeLimits(kDesignWidth / 2, kDesignHeight / 2, kDesignWidth * 2, kDesignHeight * 2);
+    int width = processor_.getWindowWidth();
+    if (width <= 0)
+    {
+        width = kDesignWidth;
+        if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            // leave room for the title bar and panels of the desktop
+            const auto area = display->userArea;
+            width = juce::jmin(width, area.getWidth() - 40, (area.getHeight() - 80) * kDesignWidth / kDesignHeight);
+        }
+    }
+    width = juce::jlimit(kDesignWidth / 2, kDesignWidth * 2, width);
+    setSize(width, juce::roundToInt(width * (double)kDesignHeight / kDesignWidth));
 
     // Start meter timer
     startTimerHz(10);
@@ -1993,6 +2014,9 @@ void OpenSynthEditor::timerCallback()
     float cpu = processor_.getCpuLoad() * 100.0f;
     meters_.setVoiceCount(voices);
     meters_.setCpuLoad(cpu);
+
+    const bool classic = processor_.getEngineMode() == EngineMode::Classic220;
+    engineLabel_.setText(classic ? "2.2.0 sound" : "Current sound", juce::dontSendNotification);
 
     // Push audio buffer to scope
     auto buffer = processor_.getScopeBuffer();
@@ -2128,82 +2152,63 @@ void OpenSynthEditor::paint(juce::Graphics& g)
 
 void OpenSynthEditor::resized()
 {
-    auto b = getLocalBounds().reduced(12);
+    processor_.setWindowWidth(getWidth());
+    content_.setBounds(0, 0, kDesignWidth, kDesignHeight);
+    content_.setTransform(juce::AffineTransform::scale((float)getWidth() / kDesignWidth,
+                                                       (float)getHeight() / kDesignHeight));
 
-    // Header row
+    auto b = content_.getLocalBounds().reduced(12);
+    const int gap = 12;
+
+    // Header
     auto header = b.removeFromTop(40);
-    titleLabel_.setBounds(header.removeFromLeft(220));
-    favorites_.setBounds(header.removeFromLeft(320));
-    meters_.setBounds(header.removeFromLeft(180));
-    scope_.setBounds(header.removeFromLeft(120));
-    undoButton_.setBounds(header.removeFromRight(60));
-    redoButton_.setBounds(header.removeFromRight(60));
-    presetButton_.setBounds(header.removeFromRight(90));
-    setlistButton_.setBounds(header.removeFromRight(90));
+    undoButton_.setBounds(header.removeFromRight(56).reduced(2, 0));
+    redoButton_.setBounds(header.removeFromRight(56).reduced(2, 0));
+    presetButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
+    setlistButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
+    titleLabel_.setBounds(header.removeFromLeft(270));
+    favorites_.setBounds(header.removeFromLeft(270));
+    engineLabel_.setBounds(header.removeFromLeft(104).reduced(4, 8));
+    meters_.setBounds(header.removeFromLeft(140).reduced(2, 0));
+    scope_.setBounds(header.removeFromLeft(90).reduced(2, 0));
+    masterLabel_.setBounds(header.removeFromLeft(50));
+    masterSlider_.setBounds(header);
+    b.removeFromTop(10);
 
-    // Undo feedback overlay (centered)
-    undoFeedbackLabel_.setBounds(getLocalBounds().reduced(200, 300));
+    // One row of equally wide panels
+    auto row = [&b, gap](int height, std::initializer_list<juce::Component*> panels)
+    {
+        auto r = b.removeFromTop(height);
+        const int count = static_cast<int>(panels.size());
+        const int width = (r.getWidth() - gap * (count - 1)) / count;
+        for (auto* panel : panels)
+        {
+            panel->setBounds(r.removeFromLeft(width));
+            r.removeFromLeft(gap);
+        }
+        b.removeFromTop(gap);
+    };
+    row(158, {&osc1Panel_, &osc2Panel_, &filterPanel_, &arpPanel_});
+    row(158, {&ampEnvPanel_, &filterEnvPanel_, &fx1Panel_, &fx2Panel_, &fx3Panel_});
+    row(158, {&realismPanel_, &mpePanel_, &dbeamPanel_, &performancePanel_});
 
-    b.removeFromTop(8);
-
-    // Calculate responsive panel sizes
-    int availWidth = b.getWidth();
-    int availHeight = b.getHeight();
-    int gap = juce::jmin(12, availWidth / 60);
-    int panelWidth = (availWidth - gap * 3) / 4;
-    int topHeight = juce::jmin(220, availHeight / 3);
-    int midHeight = juce::jmin(220, availHeight / 3);
-
-    // Top row: Oscillators + Filter + Arp
-    auto topRow = b.removeFromTop(topHeight);
-    osc1Panel_.setBounds(topRow.removeFromLeft(panelWidth));
-    topRow.removeFromLeft(gap);
-    osc2Panel_.setBounds(topRow.removeFromLeft(panelWidth));
-    topRow.removeFromLeft(gap);
-    filterPanel_.setBounds(topRow.removeFromLeft(panelWidth));
-    topRow.removeFromLeft(gap);
-    arpPanel_.setBounds(topRow.removeFromLeft(panelWidth));
-
+    auto samples = b.removeFromTop(172);
     b.removeFromTop(gap);
+    const int column = (samples.getWidth() - gap * 3) / 4;
+    waveformDisplay_.setBounds(samples.removeFromRight(column));
+    samples.removeFromRight(gap);
+    phraseSamplerPanel_.setBounds(samples.removeFromRight(column));
+    samples.removeFromRight(gap);
+    samplePanel_.setBounds(samples);
 
-    // Middle row: Envelopes + FX slots + Realism + MPE + D-Beam + Performance
-    auto midRow = b.removeFromTop(midHeight);
-    int midPanelWidth = (availWidth - gap * 7) / 8;
-    ampEnvPanel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    filterEnvPanel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    fx1Panel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    fx2Panel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    fx3Panel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    realismPanel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    mpePanel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    dbeamPanel_.setBounds(midRow.removeFromLeft(midPanelWidth));
-    midRow.removeFromLeft(gap);
-    performancePanel_.setBounds(midRow);
+    keyboard_.setBounds(b);
 
-    b.removeFromTop(gap);
-
-    // Bottom: Sample panel + Phrase sampler + Waveform + Keyboard
-    int samplerHeight = juce::jmin(160, b.getHeight() / 3);
-    auto samplerRow = b.removeFromTop(samplerHeight);
-    samplePanel_.setBounds(samplerRow.removeFromLeft(juce::jmin(300, availWidth / 4)));
-    samplerRow.removeFromLeft(gap);
-    phraseSamplerPanel_.setBounds(samplerRow.removeFromLeft(juce::jmin(300, availWidth / 4)));
-    samplerRow.removeFromLeft(gap);
-    waveformDisplay_.setBounds(samplerRow.removeFromLeft(juce::jmin(200, availWidth / 6)));
-    samplerRow.removeFromLeft(gap);
-    keyboard_.setBounds(samplerRow);
-
-    // Overlays fill entire editor
-    presetBrowser_.setBounds(getLocalBounds());
+    // Overlays fill the whole window
+    const auto all = content_.getLocalBounds();
+    presetBrowser_.setBounds(all);
+    setlistOverlay_.setBounds(all);
     splitOverlay_.setBounds(keyboard_.getBounds());
-    setlistOverlay_.setBounds(getLocalBounds());
+    undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 60));
 }
 
 // ── D-Beam Panel ────────────────────────────────────────────────────────────
@@ -2230,7 +2235,7 @@ void DBeamPanel::paint(juce::Graphics& g)
     g.drawHorizontalLine(32, 8, getWidth() - 8);
 
     // Draw horizontal bar representing current value
-    int barY = 60;
+    int barY = 68;
     int barHeight = 20;
     int barX = 12;
     int barWidth = getWidth() - 24;
@@ -2431,7 +2436,7 @@ void PhraseSamplerPanel::resized()
     posLabel_.setBounds(12, y, getWidth() - 24, 14);
     y += 16;
     // Waveform area is drawn in paint() at fixed y
-    volumeSlider_.setBounds(12, 140, getWidth() - 24, 18);
+    volumeSlider_.setBounds(12, getHeight() - 26, getWidth() - 24, 18);
 }
 
 void PhraseSamplerPanel::timerCallback()
@@ -2555,11 +2560,6 @@ SamplePanel::SamplePanel(juce::AudioProcessorValueTreeState& apvts, OpenSynthPro
 {
     setOpaque(false);
 
-    titleLabel_.setText("SAMPLE PLAYER", juce::dontSendNotification);
-    titleLabel_.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-    titleLabel_.setColour(juce::Label::textColourId, SynthColors::hotPink());
-    addAndMakeVisible(titleLabel_);
-
     sampleNameLabel_.setText("No sample loaded", juce::dontSendNotification);
     sampleNameLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
     sampleNameLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
@@ -2650,28 +2650,29 @@ void SamplePanel::paint(juce::Graphics& g)
 void SamplePanel::resized()
 {
     int y = 38;
-    sampleNameLabel_.setBounds(12, y, getWidth() - 24, 18);
+    sampleNameLabel_.setBounds(12, y, 354, 18);
     y += 18;
-    categoryLabel_.setBounds(12, y, getWidth() - 24, 16);
+    categoryLabel_.setBounds(12, y, 354, 16);
     y += 18;
-    zoneCountLabel_.setBounds(12, y, getWidth() - 24, 16);
+    zoneCountLabel_.setBounds(12, y, 354, 16);
     y += 22;
 
-    mixKnob_.setBounds(12, y, 48, 64);
-    attackKnob_.setBounds(64, y, 48, 64);
-    decayKnob_.setBounds(116, y, 48, 64);
-    sustainKnob_.setBounds(168, y, 48, 64);
-    releaseKnob_.setBounds(220, y, 48, 64);
-    browseButton_.setBounds(274, y + 4, 66, 22);
-    clearButton_.setBounds(274, y + 30, 66, 22);
-    editZonesButton_.setBounds(274, y + 56, 66, 22);
-    y += 72;
+    // Left: knobs and buttons. Right: the zone list, over the full height.
+    const int left = juce::jmin(getWidth() - 24, 366);
+    int x = 12;
+    for (auto* knob : {&mixKnob_, &attackKnob_, &decayKnob_, &sustainKnob_, &releaseKnob_})
+    {
+        knob->setBounds(x, y, 54, 72);
+        x += 57;
+    }
+    browseButton_.setBounds(x + 4, y, 72, 22);
+    clearButton_.setBounds(x + 4, y + 25, 72, 22);
+    editZonesButton_.setBounds(x + 4, y + 50, 72, 22);
+    y = 38;
 
-    zoneViewport_.setBounds(12, y, getWidth() - 24, getHeight() - y - 8);
+    zoneViewport_.setBounds(24 + left, y, getWidth() - left - 36, getHeight() - y - 8);
     zoneContainer_.setBounds(0, 0, zoneViewport_.getWidth() - 4, 200);
 
-    if (zoneEditor_)
-        zoneEditor_->setBounds(getLocalBounds());
 }
 
 void SamplePanel::refresh()
@@ -3036,6 +3037,18 @@ void ZoneEditor::paint(juce::Graphics& g)
     g.setColour(SynthColors::card());
     g.drawRoundedRectangle(b, 12.0f, 2.0f);
 
+    // Slider names
+    g.setColour(SynthColors::textDim());
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
+    auto nameRow = [&g](const juce::Slider& slider, const char* name) {
+        g.drawText(name, slider.getX() - 54, slider.getY(), 52, slider.getHeight(), juce::Justification::centredLeft);
+    };
+    nameRow(rootNoteSlider_, "Root");
+    nameRow(minNoteSlider_, "Lowest");
+    nameRow(maxNoteSlider_, "Highest");
+    nameRow(minVelSlider_, "Vel. min");
+    nameRow(maxVelSlider_, "Vel. max");
+
     // Keyboard map area (below title bar)
     float mapTop = 44.0f;
     float mapH = 120.0f;
@@ -3062,7 +3075,7 @@ void ZoneEditor::paint(juce::Graphics& g)
         if (noteInOctave == 0) {
             g.setColour(SynthColors::textDim());
             g.setFont(juce::Font(juce::FontOptions(8.0f)));
-            int octave = n / 12 - 1;
+            int octave = n / 12 - 2; // middle C is C3 here, as in the zone names
             g.drawText("C" + juce::String(octave), static_cast<int>(x), static_cast<int>(mapTop + mapH - 18), static_cast<int>(w), 16, juce::Justification::centred);
         }
     }
@@ -3128,7 +3141,7 @@ void ZoneEditor::resized()
     // Left column: note sliders
     auto addSliderRow = [&](juce::Slider& s, int yy, const char* /*label*/) {
         // Label drawn in paint, slider occupies full row
-        s.setBounds(56, yy, colW - 68, 22);
+        s.setBounds(66, yy, colW - 78, 22);
     };
 
     addSliderRow(rootNoteSlider_, y, "Root");   y += 26;
@@ -3182,8 +3195,11 @@ void SamplePanel::showZoneEditor()
 {
     auto* editor = new ZoneEditor(processor_, [this]() { hideZoneEditor(); });
     zoneEditor_.reset(editor);
-    addAndMakeVisible(zoneEditor_.get());
-    zoneEditor_->setBounds(getLocalBounds());
+    // It needs more height than this panel has: float it over the window.
+    auto* host = getParentComponent() != nullptr ? getParentComponent() : this;
+    host->addAndMakeVisible(zoneEditor_.get());
+    zoneEditor_->setBounds(host->getLocalBounds().withSizeKeepingCentre(juce::jmin(900, host->getWidth()),
+                                                                       juce::jmin(290, host->getHeight())));
 }
 
 void SamplePanel::hideZoneEditor()
@@ -3197,11 +3213,6 @@ void SamplePanel::hideZoneEditor()
 PerformancePanel::PerformancePanel(juce::AudioProcessorValueTreeState& apvts)
     : apvts_(apvts)
 {
-    titleLabel_.setText("PERFORMANCE", juce::dontSendNotification);
-    titleLabel_.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-    titleLabel_.setColour(juce::Label::textColourId, SynthColors::cyan());
-    addAndMakeVisible(titleLabel_);
-
     splitLabel_.setText("Split", juce::dontSendNotification);
     splitLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
     splitLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
@@ -3269,8 +3280,6 @@ void PerformancePanel::paint(juce::Graphics& g)
 
 void PerformancePanel::resized()
 {
-    titleLabel_.setBounds(12, 8, 120, 20);
-
     int y = 38;
     splitLabel_.setBounds(12, y, 50, 20);
     splitSlider_.setBounds(64, y, getWidth() - 76, 20);

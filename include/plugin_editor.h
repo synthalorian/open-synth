@@ -95,6 +95,39 @@ private:
 };
 
 // ── FX Slot Panel (one slot with type selector + params) ──────────────────
+// Connects a menu to an integer parameter by item ID (ID = value + 1), so the
+// items may be grouped and ordered freely. JUCE's own ComboBoxAttachment goes
+// by position and by the number of items, which picks the wrong value for
+// any menu that is not a plain list of every value in order.
+class MenuAttachment {
+public:
+    MenuAttachment(juce::AudioProcessorValueTreeState& apvts, const juce::String& paramID, juce::ComboBox& menu)
+        : menu_(menu),
+          attachment_(*apvts.getParameter(paramID), [this](float value) {
+              const int id = juce::roundToInt(value) + 1;
+              if (menu_.indexOfItemId(id) >= 0) menu_.setSelectedId(id, juce::dontSendNotification);
+              else menu_.setText("No. " + juce::String(id), juce::dontSendNotification);
+              if (onValueShown) onValueShown(juce::roundToInt(value));
+          }, apvts.undoManager)
+    {
+        menu_.setComponentID(paramID);
+        menu_.onChange = [this] {
+            const int value = menu_.getSelectedId() - 1;
+            if (value < 0) return;
+            attachment_.setValueAsCompleteGesture(static_cast<float>(value));
+            if (onValueShown) onValueShown(value);
+        };
+        attachment_.sendInitialUpdate();
+    }
+    ~MenuAttachment() { menu_.onChange = nullptr; }
+
+    std::function<void(int)> onValueShown;
+
+private:
+    juce::ComboBox& menu_;
+    juce::ParameterAttachment attachment_;
+};
+
 class FxSlotPanel : public juce::Component {
 public:
     FxSlotPanel(juce::AudioProcessorValueTreeState& apvts, int slotIndex);
@@ -110,7 +143,7 @@ private:
     SynthKnob paramKnobs_[4];
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> enabledAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAttach_;
+    std::unique_ptr<MenuAttachment> typeAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> paramAttaches_[4];
 
     void populateFxTypes();
@@ -131,7 +164,7 @@ private:
     SynthKnob tempoKnob_, gateKnob_, swingKnob_, octaveKnob_;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> enabledAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> patternAttach_;
+    std::unique_ptr<MenuAttachment> patternAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> tempoAttach_, gateAttach_, swingAttach_, octaveAttach_;
 };
 
@@ -285,7 +318,6 @@ private:
     juce::AudioProcessorValueTreeState& apvts_;
     OpenSynthProcessor& processor_;
 
-    juce::Label titleLabel_;
     bool loadFailed_ = false;
     juce::Label sampleNameLabel_;
     juce::Label categoryLabel_;
@@ -343,7 +375,6 @@ private:
     juce::Slider transposeSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> transposeAttach_;
 
-    juce::Label titleLabel_;
 };
 
 // ── Scope Component (Oscilloscope) ────────────────────────────────────────
@@ -621,6 +652,11 @@ public:
 private:
     OpenSynthProcessor& processor_;
 
+    // Everything sits in here at the design size; the editor scales it.
+    static constexpr int kDesignWidth = 1400;
+    static constexpr int kDesignHeight = 860;
+    juce::Component content_;
+
     // Header
     juce::Label titleLabel_;
     juce::TextButton presetButton_;
@@ -630,6 +666,9 @@ private:
     PerformanceMeter meters_;
     ScopeComponent scope_;
     FavoritesBar favorites_;
+    juce::Label masterLabel_, engineLabel_;
+    juce::Slider masterSlider_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
 
     // Main sections
     OscPanel osc1Panel_, osc2Panel_;
