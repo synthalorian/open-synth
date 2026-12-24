@@ -290,6 +290,33 @@ int main()
         CHECK(dst.getEngineMode() == EngineMode::Modern);
     }
 
+    // ── The host hears about loaded values and unsaved changes ─────────
+    {
+        struct Host final : juce::AudioProcessorListener
+        {
+            void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+            void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& d) override
+            {
+                values += d.programChanged ? 1 : 0;
+                unsaved += d.nonParameterStateChanged ? 1 : 0;
+            }
+            int values = 0, unsaved = 0;
+        } host;
+        OpenSynthProcessor proc;
+        juce::MemoryBlock block;
+        proc.getStateInformation(block);
+        proc.addListener(&host);
+        proc.setStateInformation(block.getData(), (int)block.getSize());
+        CHECK(host.values == 1 && host.unsaved == 0); // loading leaves nothing to save
+        proc.markZonesEdited();
+        CHECK(host.unsaved == 1);
+        proc.clearSample();
+        CHECK(host.unsaved == 2);
+        CHECK(proc.loadFactoryPreset(3));
+        CHECK(host.unsaved == 3);
+        proc.removeListener(&host);
+    }
+
     // ── Meters and scope follow the engine that is playing ─────────────
     for (const auto mode : {EngineMode::Modern, EngineMode::Classic220})
     {

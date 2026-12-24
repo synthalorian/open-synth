@@ -71,10 +71,14 @@ public:
     juce::String getSampleSource() const override;
     // Zone editor changes as text, saved with presets and projects.
     juce::String getZoneEdits() override;
-    void markZonesEdited() { zonesEdited_ = true; }
+    void markZonesEdited() { zonesEdited_ = true; markProjectChanged(); }
     // True when the patch names a sample set that could not be loaded. The
     // reference is kept, so the project still finds it once it is back.
     bool isSampleMissing() const { return sampleMissing_; }
+
+    // Something that is saved with the project but is no parameter changed: the
+    // host has to know that there is something to save.
+    void markProjectChanged() { updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
 
     // Window width, kept with the project. 0 until a window was shown.
     int getWindowWidth() const { return windowWidth_; }

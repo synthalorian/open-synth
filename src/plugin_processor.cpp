@@ -710,6 +710,9 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     patch.sample = patch_.sample;
     patch_ = patch;
     hasPatch_ = true;
+
+    // Hosts keep their own copy of the values: have them read again.
+    updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
 
 // ── Patch ───────────────────────────────────────────────────────────────────
@@ -833,6 +836,7 @@ bool OpenSynthProcessor::loadFactoryPreset(int index)
     patch_.id = preset->id;
     patch_.name = preset->name;
     hasPatch_ = true;
+    markProjectChanged();
     return true;
 }
 
@@ -865,6 +869,7 @@ bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
     patch_.id = {};
     patch_.name = preset.name;
     hasPatch_ = true;
+    markProjectChanged();
     return true;
 }
 
@@ -876,6 +881,7 @@ bool OpenSynthProcessor::loadSampleFile(const juce::File& file)
     if (player == nullptr)
         return false;
     setSamplePlayer(std::move(player), "file:" + file.getFullPathName());
+    markProjectChanged();
     return true;
 }
 
@@ -884,6 +890,7 @@ void OpenSynthProcessor::clearSample()
     setSamplePlayer(nullptr, {});
     if (auto* mix = apvts_.getParameter("sampleMix"))
         mix->setValueNotifyingHost(0.0f);
+    markProjectChanged();
 }
 
 juce::File OpenSynthProcessor::getUserPresetsDir() const
