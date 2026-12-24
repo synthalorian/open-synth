@@ -41,9 +41,19 @@ Name: "vst3"; Description: "VST3 plugin (Common Files\VST3)"; Types: full custom
 Name: "clap"; Description: "CLAP plugin (Common Files\CLAP)"; Types: full custom
 
 [Files]
-Source: "{#Artefacts}\Standalone\*"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Artefacts}\VST3\Open Synth.vst3\*"; DestDir: "{commoncf64}\VST3\Open Synth.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Artefacts}\CLAP\*"; DestDir: "{commoncf64}\CLAP"; Components: clap; Flags: ignoreversion recursesubdirs createallsubdirs
+; The build keeps a copy of the samples beside every binary. Install them once,
+; in the shared folder that all three formats look in.
+Source: "{#Artefacts}\Standalone\*"; Excludes: "\samples\*"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion recursesubdirs
+Source: "{#Artefacts}\VST3\Open Synth.vst3\*"; Excludes: "\Contents\x86_64-win\samples\*"; DestDir: "{commoncf64}\VST3\Open Synth.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs
+Source: "{#Artefacts}\CLAP\Open Synth.clap"; DestDir: "{commoncf64}\CLAP"; Components: clap; Flags: ignoreversion
+Source: "{#Artefacts}\Standalone\samples\*"; DestDir: "{commonappdata}\OpenSynth\samples"; Flags: ignoreversion recursesubdirs
+
+; Copies from 2.3.0 and older inside Open Synth's own folders. The one in
+; Common Files\CLAP\samples is not touched here, because other products may use
+; that folder: the uninstaller removes the files that it installed there.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\samples"
+Type: filesandordirs; Name: "{commoncf64}\VST3\Open Synth.vst3\Contents\x86_64-win\samples"
 
 [Icons]
 Name: "{group}\Open Synth"; Filename: "{app}\Open Synth.exe"; Components: standalone
@@ -57,4 +67,3 @@ Filename: "{app}\Open Synth.exe"; Description: "Launch Open Synth"; Components: 
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Open Synth.vst3"
-Type: filesandordirs; Name: "{commoncf64}\CLAP\samples"

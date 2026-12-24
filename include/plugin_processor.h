@@ -3,13 +3,30 @@
 #include <juce_dsp/juce_dsp.h>
 #include "synth_engine_wrapper.h"
 #include "waveform_display.h"
+#include "engine_mode.h"
+#include "user_preset_manager.h"
+#include <functional>
+#include <atomic>
+#include <memory>
+
+namespace opensynth_classic220 { class SynthEngineWrapper; }
 
 namespace opensynth {
 
-class OpenSynthProcessor : public juce::AudioProcessor {
+class SamplePlayer;
+
+class OpenSynthProcessor : public juce::AudioProcessor, public EngineModeHost,
+                           private juce::AudioProcessorValueTreeState::Listener,
+                           private juce::Timer {
 public:
     OpenSynthProcessor();
-    ~OpenSynthProcessor() override = default;
+    ~OpenSynthProcessor() override;
+
+    // Call from the message thread. Selecting Classic220 always starts from a
+    // fresh classic engine, so nothing of the previous patch (effects left
+    // switched on, held notes) carries into the next one.
+    void setEngineMode(EngineMode mode) override;
+    EngineMode getEngineMode() const override { return static_cast<EngineMode>(engineMode_.load(std::memory_order_acquire)); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -29,6 +46,48 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
+
+    // ── Patch: what is loaded, beyond the parameter values ─────────────
+    // The processor owns this (not the window), so it is saved with the
+    // project and is the same whether or not the window was ever opened.
+    struct PatchInfo {
+        enum class Kind { None, Factory, User };
+        Kind kind = Kind::None;
+        juce::String id;      // factory preset id
+        juce::String name;    // shown in the window
+        juce::String sample;  // "factory:<id>", "file:<path>" or empty
+    };
+    PatchInfo getPatchInfo() const;
+    // True once a preset was loaded or a saved state was restored. The window
+    // only loads a start-up preset while this is false.
+    bool hasPatch() const { return hasPatch_; }
+
+    // All message thread only.
+    bool loadFactoryPreset(int index);
+    bool loadFactoryPresetById(const juce::String& id);
+    bool applyUserPreset(const UserPreset& preset);
+    bool loadSampleFile(const juce::File& file);
+    void clearSample();
+    juce::String getSampleSource() const override;
+    // Zone editor changes as text, saved with presets and projects.
+    juce::String getZoneEdits() override;
+    void markZonesEdited() { zonesEdited_ = true; }
+    // True when the patch names a sample set that could not be loaded. The
+    // reference is kept, so the project still finds it once it is back.
+    bool isSampleMissing() const { return sampleMissing_; }
+
+    // Window width, kept with the project. 0 until a window was shown.
+    int getWindowWidth() const { return windowWidth_; }
+    void setWindowWidth(int width) { windowWidth_ = width; }
+
+    // Meters for the window, from whichever engine is playing.
+    int getActiveVoiceCount() const { return meterVoices_.load(std::memory_order_relaxed); }
+    float getCpuLoad() const { return meterCpu_.load(std::memory_order_relaxed); }
+    std::vector<float> getScopeBuffer() const; // last block, interleaved stereo
+
+    // Run something that changes the sample player's zones while the audio
+    // thread is kept out of the current engine.
+    void withSamplePlayerLocked(const std::function<void(SamplePlayer*)>& fn);
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
@@ -50,13 +109,20 @@ public:
 
     // Offline measurement (preset_render_gate) reads the signal before the
     // output safety limiter so hot presets are not masked by it.
+    // The effect that is in the current engine's slot (1-3) right now.
+    int getLoadedEffectType(int slot) const { return synth_.getFxType(slot); }
     void setOutputLimiterEnabled(bool enabled) { limiterEnabled_ = enabled; }
 
     // Inject MIDI from on-screen keyboard or other UI sources
     void injectMidiMessage(const juce::MidiMessage& msg);
 
     // Waveform display — set by editor, read by processor (atomic-safe)
-    void setWaveformDisplay(WaveformDisplay* display) { waveformDisplay_ = display; }
+    // The window must pass nullptr before its display goes away.
+    void setWaveformDisplay(WaveformDisplay* display)
+    {
+        const juce::SpinLock::ScopedLockType lock(waveformLock_);
+        waveformDisplay_ = display;
+    }
 
     // Phrase sampler — load a stereo buffer for one-shot playback
     struct PhraseSample {
@@ -64,8 +130,11 @@ public:
         std::atomic<int> playPosition{0};
         std::atomic<bool> playing{false};
         std::atomic<bool> looping{false};
-        float volume = 0.8f;
+        std::atomic<float> volume{0.8f};
         double sampleRate = 48000.0;
+        // Held by the message thread while it swaps in a new buffer. The audio
+        // thread only try-locks it and skips the phrase mix for that block.
+        juce::SpinLock lock;
 
         void stop() { playing.store(false, std::memory_order_release); playPosition.store(0, std::memory_order_release); }
         void start() { playPosition.store(0, std::memory_order_release); playing.store(true, std::memory_order_release); }
@@ -81,15 +150,63 @@ private:
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;
 
+    // Effects are built on the message thread and swapped in, because building
+    // one allocates. Host automation arrives on the audio thread: the timer
+    // picks that up.
+    void parameterChanged(const juce::String& parameterID, float newValue) override;
+    void timerCallback() override;
+    void updateEffectTypes();
+    juce::CriticalSection effectBuildLock_;
+    std::atomic<bool> effectTypesPending_{false};
+
+    void applyZoneEdits(const juce::String& edits);
+    bool zonesEdited_ = false;
+
+    // Frozen 2.2.0 engine. Replaced as a whole from the message thread; the
+    // audio thread only try-locks and plays silence for a block that collides.
+    std::unique_ptr<opensynth_classic220::SynthEngineWrapper> classic_;
+    juce::SpinLock classicLock_;
+    std::atomic<int> engineMode_{0};
+    std::atomic<bool> modernNeedsNotesOff_{false};
+    std::atomic<bool> limiterNeedsReset_{false};
+    double preparedSampleRate_ = 0.0;
+    int preparedBlockSize_ = 0;
+    void rebuildClassicEngine();
+
+    // Raw parameter values, looked up once.
+    struct Params;
+    std::unique_ptr<Params> params_;
+    template <typename Wrapper> void pushCommonParameters(Wrapper& w);
+
     juce::dsp::Limiter<float> outputLimiter_;
     bool limiterEnabled_ = true;
 
-    // Thread-safe MIDI queue for UI-to-processor communication
+    // Current engine: the audio thread try-locks this for every block; the
+    // message thread holds it only to swap the sample player.
+    juce::SpinLock modernLock_;
+    PatchInfo patch_;
+    bool hasPatch_ = false;
+    bool sampleMissing_ = false;
+    int windowWidth_ = 0;
+
+    std::atomic<int> meterVoices_{0};
+    std::atomic<float> meterCpu_{0.0f};
+    std::vector<float> scopeBuffer_;
+    int scopeFrames_ = 0;
+    mutable juce::SpinLock scopeLock_;
+    void updateMeters(const juce::AudioBuffer<float>& buffer, int voices, float cpu);
+    void setSamplePlayer(std::unique_ptr<SamplePlayer> player, const juce::String& source);
+    void restoreSample(const juce::String& source);
+    double currentSampleRate() const { return preparedSampleRate_ > 0.0 ? preparedSampleRate_ : 48000.0; }
+
+    // MIDI from the on-screen keyboard and the window's MIDI input. The
+    // audio thread never waits for it: a busy queue is read on the next block.
     juce::MidiBuffer uiMidiBuffer_;
-    juce::CriticalSection midiLock_;
+    juce::SpinLock midiLock_;
 
     // Waveform scope (set by editor, lock-free read in processBlock)
     WaveformDisplay* waveformDisplay_ = nullptr;
+    juce::SpinLock waveformLock_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenSynthProcessor)
 };

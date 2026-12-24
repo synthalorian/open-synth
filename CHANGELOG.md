@@ -5,13 +5,33 @@ All notable changes to Open Synth are documented here.
 ## [Unreleased]
 
 ### Added
+- **The 2.2.0 sound for presets made with it**: user presets and projects without an engine mark, such as the Neon Noir, Deep Space Drift and Sunrise Drive packs, play on a frozen copy of the 2.2.0 engine and sound like their previews. Factory presets and new patches use the current engine; the header shows which one is playing. Presets with a sample layer always use the current engine. See `docs/PACK_SOUND_LOCK.md`.
+- The window can be resized, and its size is kept with the project. There is a master volume control, and the Performance panel is visible.
+- An LFO panel: target (pitch, filter, volume or off), waveform, rate and depth. New automatable parameters `lfo1Target` and `lfo1Waveform` at the end of the list, so existing parameter indices do not change.
+- Changes made in the zone editor are saved with projects and user presets.
+- `modulation_test`, `pack_sound_lock`, `engine_mode_test`, `patch_state_test`, `window_test` and `tests/linux_installer_test.sh`.
 - `mfx_coverage_test`: deterministic factory, parameter, signal-safety, reset/state, stereo, sample-rate, chunking, and routing coverage for every MFX type, registered with CTest and CI. See `docs/MFX_TESTS.md`.
 
 ### Fixed
+- **The VST3 and AU plugins receive notes.** They were built as audio effects without MIDI input, so the VST3 stayed silent in a host. Hosts now list them as instruments; the AU type changes from effect to instrument, so AU hosts treat it as a new plugin.
+- **The LFO works.** It was advanced once per audio block instead of once per sample, and a preset's LFO target never reached the engine. 225 factory presets ask for vibrato, filter movement or tremolo and now have it; the other 5,375 have no LFO target and are not changed by this.
+- Loading a factory preset resets the instrument realism controls. Settings from the patch before used to colour it.
+- The Phaser no longer gets several times louder above half Mix.
+- Changing an effect type from the window or by automation no longer builds the effect on the audio thread (current engine).
+- Loading a file in the phrase sampler while a phrase plays no longer reads freed memory.
+- Clicking the first hit after a search in the preset browser loads it. Before, the browser only closed.
+- Opening the plugin window no longer changes the sound of a saved project, and the project remembers its preset and samples.
+- The effect menus select the effect they name, and the arpeggiator menu lists all 20 patterns.
+- The basic effects (Chorus, Delay, Reverb, Phaser, Flanger, Compressor, Drive) follow their ON box and knobs.
+- Notes start at their exact position instead of at the start of the audio block, and changing the sample rate no longer detunes the synth.
+- Black keys are drawn and can be played with the mouse. Knobs show their position in their range, and labels are no longer cut off.
+- Closing the window while audio is running no longer risks a crash.
+- The Linux uninstaller removes only the files it installed. It used to delete all of `~/.clap/samples`, and the Windows one all of `Common Files\CLAP\samples`, including other products' files.
 - Completed FX factory creation and descriptor/normalized-parameter contracts, implemented full-parallel routing and master mix, and corrected EQ/Resonant Filter/Parametric EQ instability.
 - Corrected Rotary mix/dry-stereo handling, removed Overdrive/Octaver DC and unbounded state, prevented the legacy Compressor's 0 dB threshold singularity, and flushed denormal FX tails.
 
 ### Changed
+- The Linux and Windows installers install the sample library once instead of three times (about 860 MB less).
 - **License changed from Apache-2.0 to AGPL-3.0-only** as of the next release, because JUCE is used under its AGPLv3 option. Releases up to and including 2.3.0 remain under Apache-2.0. Third-party licenses are listed in the new NOTICE file.
 
 ## [2.3.0] — 2026-10-23

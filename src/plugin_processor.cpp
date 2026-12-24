@@ -1,8 +1,69 @@
 #include "plugin_processor.h"
 #include "plugin_editor.h"
 #include "synth_engine.h"
+#include "fx_engine.h"
+#include "sample_player.h"
+#include "preset_data.h"
+#include "../classic220/synth_engine_wrapper.h"
+#include <type_traits>
+#include <utility>
+
+#if defined(JucePlugin_IsSynth)
+static_assert(JucePlugin_IsSynth && JucePlugin_WantsMidiInput,
+              "Open Synth must be built as an instrument with MIDI input, or the VST3 and AU stay silent");
+#endif
 
 namespace opensynth {
+
+using ClassicWrapper = opensynth_classic220::SynthEngineWrapper;
+
+struct OpenSynthProcessor::Params {
+    using P = std::atomic<float>*;
+    P osc1Waveform, osc1Octave, osc1Detune, osc1Volume, osc1PulseWidth;
+    P osc2Waveform, osc2Octave, osc2Detune, osc2Volume, osc2PulseWidth, oscMix;
+    P filterCutoff, filterResonance, filterEnvAmt, filterDrive;
+    P ampAttack, ampDecay, ampSustain, ampRelease;
+    P filterAttack, filterDecay, filterSustain, filterRelease;
+    P lfo1Rate, lfo1Depth, lfo1Waveform, lfo1Target, masterVolume;
+    P perfSplitEnabled, perfSplitPoint, perfLayerEnabled, perfTranspose;
+    P sampleMix, sampleAttack, sampleDecay, sampleSustain, sampleRelease;
+    P fxEnabled[3], fxType[3], fxParam[3][4];
+    P arpEnabled, arpPattern, arpTempo, arpGate, arpSwing, arpOctave;
+    P realismBodyType, realismBodyMix, realismClickMix, realismSympatheticMix, realismAttackCurve, realismBrightnessSens;
+    P mpeEnabled, mpeZone, mpeBendRange;
+
+    explicit Params(juce::AudioProcessorValueTreeState& s)
+    {
+        auto get = [&s](const juce::String& id) { auto* v = s.getRawParameterValue(id); jassert(v != nullptr); return v; };
+        osc1Waveform = get("osc1Waveform"); osc1Octave = get("osc1Octave"); osc1Detune = get("osc1Detune");
+        osc1Volume = get("osc1Volume"); osc1PulseWidth = get("osc1PulseWidth");
+        osc2Waveform = get("osc2Waveform"); osc2Octave = get("osc2Octave"); osc2Detune = get("osc2Detune");
+        osc2Volume = get("osc2Volume"); osc2PulseWidth = get("osc2PulseWidth"); oscMix = get("oscMix");
+        filterCutoff = get("filterCutoff"); filterResonance = get("filterResonance");
+        filterEnvAmt = get("filterEnvAmt"); filterDrive = get("filterDrive");
+        ampAttack = get("ampAttack"); ampDecay = get("ampDecay"); ampSustain = get("ampSustain"); ampRelease = get("ampRelease");
+        filterAttack = get("filterAttack"); filterDecay = get("filterDecay");
+        filterSustain = get("filterSustain"); filterRelease = get("filterRelease");
+        lfo1Rate = get("lfo1Rate"); lfo1Depth = get("lfo1Depth");
+        lfo1Waveform = get("lfo1Waveform"); lfo1Target = get("lfo1Target"); masterVolume = get("masterVolume");
+        perfSplitEnabled = get("perfSplitEnabled"); perfSplitPoint = get("perfSplitPoint");
+        perfLayerEnabled = get("perfLayerEnabled"); perfTranspose = get("perfTranspose");
+        sampleMix = get("sampleMix"); sampleAttack = get("sampleAttack"); sampleDecay = get("sampleDecay");
+        sampleSustain = get("sampleSustain"); sampleRelease = get("sampleRelease");
+        for (int slot = 0; slot < 3; ++slot) {
+            const juce::String prefix = "fx" + juce::String(slot + 1);
+            fxEnabled[slot] = get(prefix + "Enabled");
+            fxType[slot] = get(prefix + "Type");
+            for (int i = 0; i < 4; ++i) fxParam[slot][i] = get(prefix + "Param" + juce::String(i));
+        }
+        arpEnabled = get("arpEnabled"); arpPattern = get("arpPattern"); arpTempo = get("arpTempo");
+        arpGate = get("arpGate"); arpSwing = get("arpSwing"); arpOctave = get("arpOctave");
+        realismBodyType = get("realismBodyType"); realismBodyMix = get("realismBodyMix");
+        realismClickMix = get("realismClickMix"); realismSympatheticMix = get("realismSympatheticMix");
+        realismAttackCurve = get("realismAttackCurve"); realismBrightnessSens = get("realismBrightnessSens");
+        mpeEnabled = get("mpeEnabled"); mpeZone = get("mpeZone"); mpeBendRange = get("mpeBendRange");
+    }
+};
 
 OpenSynthProcessor::OpenSynthProcessor()
     : AudioProcessor(BusesProperties()
@@ -10,6 +71,41 @@ OpenSynthProcessor::OpenSynthProcessor()
                          .withInput("Input", juce::AudioChannelSet::stereo(), false)),
       apvts_(*this, &undoManager_, "PARAMETERS", createParameterLayout())
 {
+    params_ = std::make_unique<Params>(apvts_);
+    for (const auto* id : {"fx1Type", "fx2Type", "fx3Type"})
+        apvts_.addParameterListener(id, this);
+    startTimer(30);
+}
+
+OpenSynthProcessor::~OpenSynthProcessor()
+{
+    stopTimer();
+    for (const auto* id : {"fx1Type", "fx2Type", "fx3Type"})
+        apvts_.removeParameterListener(id, this);
+}
+
+void OpenSynthProcessor::rebuildClassicEngine()
+{
+    auto fresh = std::make_unique<ClassicWrapper>();
+    if (preparedSampleRate_ > 0.0)
+        fresh->prepare(preparedSampleRate_, preparedBlockSize_);
+    {
+        const juce::SpinLock::ScopedLockType lock(classicLock_);
+        std::swap(classic_, fresh);
+    }
+    // the previous engine (now in `fresh`) is freed here, outside the lock
+}
+
+void OpenSynthProcessor::setEngineMode(EngineMode mode)
+{
+    if (mode == EngineMode::Classic220)
+        rebuildClassicEngine();
+    // A classic patch starts from silence, so the output limiter starts fresh too.
+    if (mode == EngineMode::Classic220)
+        limiterNeedsReset_.store(true, std::memory_order_release);
+    const int previous = engineMode_.exchange(static_cast<int>(mode), std::memory_order_acq_rel);
+    if (mode == EngineMode::Classic220 && previous != static_cast<int>(mode))
+        modernNeedsNotesOff_.store(true, std::memory_order_release);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createParameterLayout()
@@ -185,13 +281,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createPa
     // keeps AU ordering; names carry the oscillator number since they are ungrouped.
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"osc1PulseWidth", 2}, "Osc 1 Pulse Width", juce::NormalisableRange<float>(0.05f, 0.95f, 0.01f), 0.5f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"osc2PulseWidth", 2}, "Osc 2 Pulse Width", juce::NormalisableRange<float>(0.05f, 0.95f, 0.01f), 0.5f));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Waveform", 3}, "LFO Waveform", 0, 6, 0));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Target", 3}, "LFO Target", 0, 3, 0)); // 0 = none
 
     return layout;
 }
 
 void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    synth_.prepare(sampleRate, samplesPerBlock);
+    {
+        const juce::SpinLock::ScopedLockType lock(modernLock_);
+        synth_.prepare(sampleRate, samplesPerBlock);
+    }
+    updateEffectTypes(); // a rebuilt engine starts with empty slots
+    uiMidiBuffer_.ensureSize(2048);
+    {
+        const juce::SpinLock::ScopedLockType lock(scopeLock_);
+        scopeBuffer_.assign(static_cast<size_t>(std::max(1, samplesPerBlock)) * 2, 0.0f);
+        scopeFrames_ = 0;
+    }
+    preparedSampleRate_ = sampleRate;
+    preparedBlockSize_ = samplesPerBlock;
+    // A classic engine always starts as 2.2.0 did: created at prepare time.
+    if (getEngineMode() == EngineMode::Classic220 || classic_ != nullptr)
+        rebuildClassicEngine();
 
     juce::dsp::ProcessSpec spec;
     spec.sampleRate = sampleRate;
@@ -202,9 +315,149 @@ void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     outputLimiter_.setRelease(100.0f);
 }
 
+void OpenSynthProcessor::parameterChanged(const juce::String&, float)
+{
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        updateEffectTypes();
+    else
+        effectTypesPending_.store(true, std::memory_order_release);
+}
+
+void OpenSynthProcessor::timerCallback()
+{
+    if (effectTypesPending_.exchange(false, std::memory_order_acq_rel))
+        updateEffectTypes();
+}
+
+void OpenSynthProcessor::updateEffectTypes()
+{
+    const juce::ScopedLock building(effectBuildLock_);
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        const int type = static_cast<int>(*params_->fxType[slot]);
+        if (synth_.getEngine() == nullptr || synth_.getFxType(slot + 1) == type)
+            continue;
+        auto fx = synth_.buildFx(type);
+        {
+            const juce::SpinLock::ScopedLockType lock(modernLock_);
+            fx = synth_.exchangeFx(slot + 1, std::move(fx));
+        }
+        // the previous effect (now in `fx`) is freed here, outside the lock
+    }
+}
+
 void OpenSynthProcessor::releaseResources()
 {
     synth_.reset();
+}
+
+template <typename Wrapper>
+void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
+{
+    const auto& p = *params_;
+    w.setOsc1Waveform(static_cast<int>(*p.osc1Waveform));
+    w.setOsc1Octave(static_cast<int>(*p.osc1Octave));
+    w.setOsc1Detune(*p.osc1Detune);
+    w.setOsc1Volume(*p.osc1Volume);
+
+    w.setOsc2Waveform(static_cast<int>(*p.osc2Waveform));
+    w.setOsc2Octave(static_cast<int>(*p.osc2Octave));
+    w.setOsc2Detune(*p.osc2Detune);
+    w.setOsc2Volume(*p.osc2Volume);
+    w.setOscMix(*p.oscMix);
+
+    w.setFilterCutoff(*p.filterCutoff);
+    w.setFilterResonance(*p.filterResonance);
+    w.setFilterEnvAmount(*p.filterEnvAmt);
+    w.setFilterDrive(*p.filterDrive);
+
+    w.setAmpAttack(*p.ampAttack);
+    w.setAmpDecay(*p.ampDecay);
+    w.setAmpSustain(*p.ampSustain);
+    w.setAmpRelease(*p.ampRelease);
+
+    w.setFilterAttack(*p.filterAttack);
+    w.setFilterDecay(*p.filterDecay);
+    w.setFilterSustain(*p.filterSustain);
+    w.setFilterRelease(*p.filterRelease);
+
+    w.setLfo1Rate(*p.lfo1Rate);
+    w.setLfo1Depth(*p.lfo1Depth);
+
+    w.setMasterVolume(*p.masterVolume);
+
+    // Performance mode (split / layer / transpose)
+    w.setSplitEnabled(*p.perfSplitEnabled > 0.5f);
+    w.setSplitPoint(static_cast<int>(*p.perfSplitPoint));
+    w.setLayerEnabled(*p.perfLayerEnabled > 0.5f);
+    w.setTranspose(static_cast<int>(*p.perfTranspose));
+
+    // FX slots
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        if constexpr (std::is_same_v<Wrapper, SynthEngineWrapper>)
+        {
+            // A new type is built elsewhere; until it is in, the old effect
+            // plays on with its own settings. Offline renders can wait.
+            const int type = static_cast<int>(*p.fxType[slot]);
+            if (w.getFxType(slot + 1) != type && !isNonRealtime())
+            {
+                effectTypesPending_.store(true, std::memory_order_release);
+                continue;
+            }
+        }
+        w.setFxEnabled(slot + 1, *p.fxEnabled[slot] > 0.5f);
+        w.setFxType(slot + 1, static_cast<int>(*p.fxType[slot]));
+        for (int i = 0; i < 4; ++i)
+            w.setFxParam(slot + 1, i, *p.fxParam[slot][i]);
+    }
+
+    // Arpeggiator
+    w.setArpEnabled(*p.arpEnabled > 0.5f);
+    w.setArpPattern(static_cast<int>(*p.arpPattern));
+    w.setArpTempo(*p.arpTempo);
+    w.setArpGate(*p.arpGate);
+    w.setArpSwing(*p.arpSwing);
+    w.setArpOctaveRange(static_cast<int>(*p.arpOctave));
+
+    // Instrument Realism
+    w.setRealismBodyType(static_cast<int>(*p.realismBodyType));
+    w.setRealismBodyMix(*p.realismBodyMix);
+    w.setRealismClickMix(*p.realismClickMix);
+    w.setRealismSympatheticMix(*p.realismSympatheticMix);
+    w.setRealismAttackCurve(static_cast<int>(*p.realismAttackCurve));
+    w.setRealismBrightnessSens(*p.realismBrightnessSens);
+
+    // MPE
+    w.setMpeEnabled(*p.mpeEnabled > 0.5f);
+    w.setMpeZone(static_cast<int>(*p.mpeZone));
+    w.setMpeBendRange(*p.mpeBendRange);
+}
+
+void OpenSynthProcessor::updateMeters(const juce::AudioBuffer<float>& buffer, int voices, float cpu)
+{
+    meterVoices_.store(voices, std::memory_order_relaxed);
+    meterCpu_.store(cpu, std::memory_order_relaxed);
+
+    // Never wait for the window: skip this block's picture instead.
+    const juce::SpinLock::ScopedTryLockType lock(scopeLock_);
+    if (!lock.isLocked() || buffer.getNumChannels() == 0)
+        return;
+    const int frames = std::min(buffer.getNumSamples(), static_cast<int>(scopeBuffer_.size() / 2));
+    const float* left = buffer.getReadPointer(0);
+    const float* right = buffer.getReadPointer(buffer.getNumChannels() > 1 ? 1 : 0);
+    for (int i = 0; i < frames; ++i)
+    {
+        scopeBuffer_[static_cast<size_t>(i) * 2] = left[i];
+        scopeBuffer_[static_cast<size_t>(i) * 2 + 1] = right[i];
+    }
+    scopeFrames_ = frames;
+}
+
+std::vector<float> OpenSynthProcessor::getScopeBuffer() const
+{
+    const juce::SpinLock::ScopedLockType lock(scopeLock_);
+    return std::vector<float>(scopeBuffer_.begin(), scopeBuffer_.begin() + scopeFrames_ * 2);
 }
 
 void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -219,113 +472,69 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Merge UI-injected MIDI (from on-screen keyboard) into host MIDI buffer
     {
-        juce::ScopedLock lock(midiLock_);
-        if (!uiMidiBuffer_.isEmpty())
+        const juce::SpinLock::ScopedTryLockType lock(midiLock_);
+        if (lock.isLocked() && !uiMidiBuffer_.isEmpty())
         {
             midiMessages.addEvents(uiMidiBuffer_, 0, buffer.getNumSamples(), 0);
             uiMidiBuffer_.clear();
         }
     }
 
-    // Pull parameters from APVTS into engine
-    synth_.setOsc1Waveform(*apvts_.getRawParameterValue("osc1Waveform"));
-    synth_.setOsc1Octave(*apvts_.getRawParameterValue("osc1Octave"));
-    synth_.setOsc1Detune(*apvts_.getRawParameterValue("osc1Detune"));
-    synth_.setOsc1Volume(*apvts_.getRawParameterValue("osc1Volume"));
-    synth_.setOsc1PulseWidth(*apvts_.getRawParameterValue("osc1PulseWidth"));
-
-    synth_.setOsc2Waveform(*apvts_.getRawParameterValue("osc2Waveform"));
-    synth_.setOsc2Octave(*apvts_.getRawParameterValue("osc2Octave"));
-    synth_.setOsc2Detune(*apvts_.getRawParameterValue("osc2Detune"));
-    synth_.setOsc2Volume(*apvts_.getRawParameterValue("osc2Volume"));
-    synth_.setOsc2PulseWidth(*apvts_.getRawParameterValue("osc2PulseWidth"));
-    synth_.setOscMix(*apvts_.getRawParameterValue("oscMix"));
-
-    synth_.setFilterCutoff(*apvts_.getRawParameterValue("filterCutoff"));
-    synth_.setFilterResonance(*apvts_.getRawParameterValue("filterResonance"));
-    synth_.setFilterEnvAmount(*apvts_.getRawParameterValue("filterEnvAmt"));
-    synth_.setFilterDrive(*apvts_.getRawParameterValue("filterDrive"));
-
-    synth_.setAmpAttack(*apvts_.getRawParameterValue("ampAttack"));
-    synth_.setAmpDecay(*apvts_.getRawParameterValue("ampDecay"));
-    synth_.setAmpSustain(*apvts_.getRawParameterValue("ampSustain"));
-    synth_.setAmpRelease(*apvts_.getRawParameterValue("ampRelease"));
-
-    synth_.setFilterAttack(*apvts_.getRawParameterValue("filterAttack"));
-    synth_.setFilterDecay(*apvts_.getRawParameterValue("filterDecay"));
-    synth_.setFilterSustain(*apvts_.getRawParameterValue("filterSustain"));
-    synth_.setFilterRelease(*apvts_.getRawParameterValue("filterRelease"));
-
-    synth_.setLfo1Rate(*apvts_.getRawParameterValue("lfo1Rate"));
-    synth_.setLfo1Depth(*apvts_.getRawParameterValue("lfo1Depth"));
-
-    synth_.setMasterVolume(*apvts_.getRawParameterValue("masterVolume"));
-
-    // Performance mode (split / layer / transpose)
-    synth_.setSplitEnabled(*apvts_.getRawParameterValue("perfSplitEnabled") > 0.5f);
-    synth_.setSplitPoint(static_cast<int>(*apvts_.getRawParameterValue("perfSplitPoint")));
-    synth_.setLayerEnabled(*apvts_.getRawParameterValue("perfLayerEnabled") > 0.5f);
-    synth_.setTranspose(static_cast<int>(*apvts_.getRawParameterValue("perfTranspose")));
-
-    // Sample player mix + envelope
-    if (auto* engine = synth_.getEngine())
+    if (getEngineMode() == EngineMode::Classic220)
     {
-        if (auto* sp = engine->getSamplePlayer()) {
-            sp->setMixLevel(*apvts_.getRawParameterValue("sampleMix"));
-            sp->setAttack(*apvts_.getRawParameterValue("sampleAttack"));
-            sp->setDecay(*apvts_.getRawParameterValue("sampleDecay"));
-            sp->setSustain(*apvts_.getRawParameterValue("sampleSustain"));
-            sp->setRelease(*apvts_.getRawParameterValue("sampleRelease"));
+        // 2.2.0 behaviour: same parameter order as that release, no pulse
+        // width, effect values passed as they are, no sample layer.
+        const juce::SpinLock::ScopedTryLockType lock(classicLock_);
+        if (lock.isLocked() && classic_ != nullptr)
+        {
+            pushCommonParameters(*classic_);
+            classic_->render(buffer, midiMessages);
+            updateMeters(buffer, classic_->getActiveVoiceCount(), classic_->getCpuLoad());
+        }
+        else
+        {
+            buffer.clear();
+        }
+    }
+    else
+    {
+        const juce::SpinLock::ScopedTryLockType lock(modernLock_);
+        if (lock.isLocked())
+        {
+            if (modernNeedsNotesOff_.exchange(false, std::memory_order_acq_rel))
+                if (auto* engine = synth_.getEngine())
+                    engine->allNotesOff();
+
+            synth_.setOsc1PulseWidth(*params_->osc1PulseWidth);
+            synth_.setOsc2PulseWidth(*params_->osc2PulseWidth);
+            synth_.setLfo1Waveform(static_cast<int>(*params_->lfo1Waveform));
+            synth_.setLfo1Target(static_cast<int>(*params_->lfo1Target));
+            pushCommonParameters(synth_);
+
+            // Sample player mix + envelope
+            if (auto* engine = synth_.getEngine())
+            {
+                if (auto* sp = engine->getSamplePlayer()) {
+                    sp->setMixLevel(*params_->sampleMix);
+                    sp->setAttack(*params_->sampleAttack);
+                    sp->setDecay(*params_->sampleDecay);
+                    sp->setSustain(*params_->sampleSustain);
+                    sp->setRelease(*params_->sampleRelease);
+                }
+            }
+
+            synth_.render(buffer, midiMessages);
+            updateMeters(buffer, synth_.getActiveVoiceCount(), synth_.getCpuLoad());
+        }
+        else
+        {
+            buffer.clear(); // the sample set is being swapped: one silent block
         }
     }
 
-    // FX slots
-    synth_.setFxEnabled(1, *apvts_.getRawParameterValue("fx1Enabled") > 0.5f);
-    synth_.setFxType(1, static_cast<int>(*apvts_.getRawParameterValue("fx1Type")));
-    synth_.setFxParam(1, 0, *apvts_.getRawParameterValue("fx1Param0"));
-    synth_.setFxParam(1, 1, *apvts_.getRawParameterValue("fx1Param1"));
-    synth_.setFxParam(1, 2, *apvts_.getRawParameterValue("fx1Param2"));
-    synth_.setFxParam(1, 3, *apvts_.getRawParameterValue("fx1Param3"));
-
-    synth_.setFxEnabled(2, *apvts_.getRawParameterValue("fx2Enabled") > 0.5f);
-    synth_.setFxType(2, static_cast<int>(*apvts_.getRawParameterValue("fx2Type")));
-    synth_.setFxParam(2, 0, *apvts_.getRawParameterValue("fx2Param0"));
-    synth_.setFxParam(2, 1, *apvts_.getRawParameterValue("fx2Param1"));
-    synth_.setFxParam(2, 2, *apvts_.getRawParameterValue("fx2Param2"));
-    synth_.setFxParam(2, 3, *apvts_.getRawParameterValue("fx2Param3"));
-
-    synth_.setFxEnabled(3, *apvts_.getRawParameterValue("fx3Enabled") > 0.5f);
-    synth_.setFxType(3, static_cast<int>(*apvts_.getRawParameterValue("fx3Type")));
-    synth_.setFxParam(3, 0, *apvts_.getRawParameterValue("fx3Param0"));
-    synth_.setFxParam(3, 1, *apvts_.getRawParameterValue("fx3Param1"));
-    synth_.setFxParam(3, 2, *apvts_.getRawParameterValue("fx3Param2"));
-    synth_.setFxParam(3, 3, *apvts_.getRawParameterValue("fx3Param3"));
-
-    // Arpeggiator
-    synth_.setArpEnabled(*apvts_.getRawParameterValue("arpEnabled") > 0.5f);
-    synth_.setArpPattern(static_cast<int>(*apvts_.getRawParameterValue("arpPattern")));
-    synth_.setArpTempo(*apvts_.getRawParameterValue("arpTempo"));
-    synth_.setArpGate(*apvts_.getRawParameterValue("arpGate"));
-    synth_.setArpSwing(*apvts_.getRawParameterValue("arpSwing"));
-    synth_.setArpOctaveRange(static_cast<int>(*apvts_.getRawParameterValue("arpOctave")));
-
-    // Instrument Realism
-    synth_.setRealismBodyType(static_cast<int>(*apvts_.getRawParameterValue("realismBodyType")));
-    synth_.setRealismBodyMix(*apvts_.getRawParameterValue("realismBodyMix"));
-    synth_.setRealismClickMix(*apvts_.getRawParameterValue("realismClickMix"));
-    synth_.setRealismSympatheticMix(*apvts_.getRawParameterValue("realismSympatheticMix"));
-    synth_.setRealismAttackCurve(static_cast<int>(*apvts_.getRawParameterValue("realismAttackCurve")));
-    synth_.setRealismBrightnessSens(*apvts_.getRawParameterValue("realismBrightnessSens"));
-
-    // MPE
-    synth_.setMpeEnabled(*apvts_.getRawParameterValue("mpeEnabled") > 0.5f);
-    synth_.setMpeZone(static_cast<int>(*apvts_.getRawParameterValue("mpeZone")));
-    synth_.setMpeBendRange(*apvts_.getRawParameterValue("mpeBendRange"));
-
-    // Render audio
-    synth_.render(buffer, midiMessages);
-
     // Output limiter
+    if (limiterNeedsReset_.exchange(false, std::memory_order_acq_rel))
+        outputLimiter_.reset();
     if (limiterEnabled_)
     {
         juce::dsp::AudioBlock<float> block(buffer);
@@ -334,15 +543,18 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     // Push to waveform scope (lock-free, safe from audio thread)
-    if (waveformDisplay_ && totalNumOutputChannels >= 2)
+    const juce::SpinLock::ScopedTryLockType waveformLock(waveformLock_);
+    if (waveformLock.isLocked() && waveformDisplay_ != nullptr && totalNumOutputChannels >= 2)
     {
         auto* left  = buffer.getReadPointer(0);
         auto* right = buffer.getReadPointer(1);
         waveformDisplay_->pushSamples(left, right, buffer.getNumSamples());
     }
 
-    // Phrase sampler mix-in
-    if (phraseSample.playing.load(std::memory_order_acquire))
+    // Phrase sampler mix-in. The editor swaps the buffer under phraseSample.lock;
+    // if it holds the lock right now, skip the phrase for this block.
+    const juce::SpinLock::ScopedTryLockType phraseLock(phraseSample.lock);
+    if (phraseLock.isLocked() && phraseSample.playing.load(std::memory_order_acquire))
     {
         int pos = phraseSample.playPosition.load(std::memory_order_relaxed);
         int numBufSamples = phraseSample.getNumSamples();
@@ -409,7 +621,7 @@ void OpenSynthProcessor::handleMidiCC(int ccNumber, float value)
 
 void OpenSynthProcessor::injectMidiMessage(const juce::MidiMessage& msg)
 {
-    juce::ScopedLock lock(midiLock_);
+    const juce::SpinLock::ScopedLockType lock(midiLock_);
     uiMidiBuffer_.addEvent(msg, 0);
 }
 
@@ -422,33 +634,256 @@ void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts_.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    xml->setAttribute("engine", engineModeName(getEngineMode()));
+    xml->setAttribute("patchKind", patch_.kind == PatchInfo::Kind::Factory ? "factory"
+                                 : patch_.kind == PatchInfo::Kind::User ? "user" : "none");
+    xml->setAttribute("patchId", patch_.id);
+    xml->setAttribute("patchName", patch_.name);
+    xml->setAttribute("sample", patch_.sample);
+    if (const auto zones = getZoneEdits(); zones.isNotEmpty())
+        xml->setAttribute("zones", zones);
+    if (windowWidth_ > 0)
+        xml->setAttribute("windowWidth", windowWidth_);
     copyXmlToBinary(*xml, destData);
 }
 
 // Old host and .osj states predate pulse-width parameters. Insert their
-// defaults before replacing the tree so a previously edited width cannot leak in.
-static juce::ValueTree presetStateWithPulseWidthDefaults(const juce::XmlElement& xml)
+// defaults before replacing the tree so a previously edited value cannot leak
+// in. The same goes for the LFO waveform and target.
+static juce::ValueTree stateWithNewParameterDefaults(const juce::XmlElement& xml)
 {
     auto state = juce::ValueTree::fromXml(xml);
-    for (const auto* id : {"osc1PulseWidth", "osc2PulseWidth"})
+    for (const auto& [id, value] : {std::pair{"osc1PulseWidth", 0.5f}, std::pair{"osc2PulseWidth", 0.5f},
+                                    std::pair{"lfo1Waveform", 0.0f}, std::pair{"lfo1Target", 0.0f}})
     {
         if (!state.getChildWithProperty("id", id).isValid())
         {
             juce::ValueTree param("PARAM");
             param.setProperty("id", id, nullptr);
-            param.setProperty("value", 0.5f, nullptr);
+            param.setProperty("value", value, nullptr);
             state.addChild(param, -1, nullptr);
         }
     }
     return state;
 }
 
+// States saved before the engine stamp existed (2.3.0 and older) play on the
+// classic engine, unless they use the sample layer, which only the current
+// engine has. Same rule as UserPreset::usesClassicEngine().
+static EngineMode engineModeForState(const juce::XmlElement& xml)
+{
+    if (xml.hasAttribute("engine"))
+        return engineModeFromName(xml.getStringAttribute("engine"));
+    const auto* mix = xml.getChildByAttribute("id", "sampleMix");
+    return mix != nullptr && mix->getDoubleAttribute("value") > 0.0 ? EngineMode::Modern
+                                                                     : EngineMode::Classic220;
+}
+
 void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
-    if (xmlState != nullptr)
-        if (xmlState->hasTagName(apvts_.state.getType()))
-            apvts_.replaceState(presetStateWithPulseWidthDefaults(*xmlState));
+    if (xmlState == nullptr || !xmlState->hasTagName(apvts_.state.getType()))
+        return;
+
+    setEngineMode(engineModeForState(*xmlState));
+
+    PatchInfo patch;
+    const auto kind = xmlState->getStringAttribute("patchKind");
+    patch.kind = kind == "factory" ? PatchInfo::Kind::Factory
+               : kind == "user" ? PatchInfo::Kind::User : PatchInfo::Kind::None;
+    patch.id = xmlState->getStringAttribute("patchId");
+    patch.name = xmlState->getStringAttribute("patchName");
+    const auto sample = xmlState->getStringAttribute("sample");
+    const auto zones = xmlState->getStringAttribute("zones");
+
+    if (getActiveEditor() == nullptr)
+        windowWidth_ = xmlState->getIntAttribute("windowWidth", windowWidth_);
+
+    // The stamps describe the patch, they are not parameters.
+    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth", "zones"})
+        xmlState->removeAttribute(attribute);
+    apvts_.replaceState(stateWithNewParameterDefaults(*xmlState));
+
+    // The sample set belongs to the patch: load what the state was saved with.
+    restoreSample(sample);
+    applyZoneEdits(zones);
+    patch.sample = patch_.sample;
+    patch_ = patch;
+    hasPatch_ = true;
+}
+
+// ── Patch ───────────────────────────────────────────────────────────────────
+OpenSynthProcessor::PatchInfo OpenSynthProcessor::getPatchInfo() const { return patch_; }
+
+juce::String OpenSynthProcessor::getSampleSource() const { return patch_.sample; }
+
+void OpenSynthProcessor::setSamplePlayer(std::unique_ptr<SamplePlayer> player, const juce::String& source)
+{
+    if (player != nullptr)
+        for (size_t i = 0; i < player->getZones().size(); ++i)
+            player->getZones()[i]->sourceIndex = static_cast<int>(i);
+    zonesEdited_ = false;
+    {
+        const juce::SpinLock::ScopedLockType lock(modernLock_);
+        player = synth_.swapSamplePlayer(std::move(player));
+    }
+    // the previous player (now in `player`) is freed here, outside the lock
+    patch_.sample = source;
+    sampleMissing_ = false;
+}
+
+void OpenSynthProcessor::withSamplePlayerLocked(const std::function<void(SamplePlayer*)>& fn)
+{
+    const juce::SpinLock::ScopedLockType lock(modernLock_);
+    auto* engine = synth_.getEngine();
+    fn(engine != nullptr ? engine->getSamplePlayer() : nullptr);
+}
+
+// One entry per zone that is left: [index in the loaded set, root, lowest,
+// highest, velocity from, velocity to, loop].
+juce::String OpenSynthProcessor::getZoneEdits()
+{
+    if (!zonesEdited_)
+        return {};
+    // No lock: zones only change on the message thread, the audio thread reads.
+    juce::Array<juce::var> rows;
+    const auto* player = synth_.getEngine() != nullptr ? synth_.getEngine()->getSamplePlayer() : nullptr;
+    if (player != nullptr)
+        for (const auto& zone : player->getZones())
+            rows.add(juce::Array<juce::var>{zone->sourceIndex, zone->rootNote, zone->minNote, zone->maxNote,
+                                            zone->minVelocity, zone->maxVelocity, zone->loopEnabled ? 1 : 0});
+    return juce::JSON::toString(juce::var(rows), true);
+}
+
+void OpenSynthProcessor::applyZoneEdits(const juce::String& edits)
+{
+    if (edits.isEmpty())
+        return;
+    const auto parsed = juce::JSON::parse(edits);
+    const auto* rows = parsed.getArray();
+    if (rows == nullptr || sampleMissing_)
+        return;
+
+    withSamplePlayerLocked([this, rows](SamplePlayer* player) {
+        if (player == nullptr) return;
+        player->allSoundOff(); // no voice may keep pointing at a zone
+        std::vector<std::unique_ptr<SampleZone>> kept;
+        auto& zones = player->getZones();
+        for (const auto& row : *rows)
+        {
+            const auto* v = row.getArray();
+            if (v == nullptr || v->size() < 7) continue;
+            const int index = (*v)[0];
+            if (index < 0 || index >= static_cast<int>(zones.size()) || zones[static_cast<size_t>(index)] == nullptr) continue;
+            auto zone = std::move(zones[static_cast<size_t>(index)]);
+            zone->rootNote = juce::jlimit(0, 127, static_cast<int>((*v)[1]));
+            zone->minNote = juce::jlimit(0, 127, static_cast<int>((*v)[2]));
+            zone->maxNote = juce::jlimit(0, 127, static_cast<int>((*v)[3]));
+            zone->minVelocity = juce::jlimit(0.0f, 1.0f, static_cast<float>((*v)[4]));
+            zone->maxVelocity = juce::jlimit(0.0f, 1.0f, static_cast<float>((*v)[5]));
+            zone->loopEnabled = static_cast<int>((*v)[6]) != 0;
+            kept.push_back(std::move(zone));
+        }
+        std::swap(zones, kept);
+        zonesEdited_ = true;
+    });
+}
+
+void OpenSynthProcessor::restoreSample(const juce::String& source)
+{
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+
+    std::unique_ptr<SamplePlayer> player;
+    if (source.startsWith("factory:"))
+    {
+        if (const auto* preset = getFactoryPreset(findFactoryPresetIndex(source.fromFirstOccurrenceOf("factory:", false, false))))
+            player = buildSamplePlayerForPreset(*preset, currentSampleRate());
+    }
+    else if (source.startsWith("file:"))
+    {
+        player = buildSamplePlayerForFile(juce::File(source.fromFirstOccurrenceOf("file:", false, false)), currentSampleRate());
+    }
+
+    const bool missing = source.isNotEmpty() && (player == nullptr || player->zoneCount() == 0);
+    setSamplePlayer(std::move(player), source);
+    sampleMissing_ = missing;
+}
+
+bool OpenSynthProcessor::loadFactoryPreset(int index)
+{
+    const auto* preset = getFactoryPreset(index);
+    if (preset == nullptr)
+        return false;
+
+    // Sets the engine mode to modern and all parameters; the audio thread
+    // picks the values up on its next block.
+    applyPresetToAPVTS(*preset, apvts_);
+
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+    auto player = buildSamplePlayerForPreset(*preset, currentSampleRate());
+    const bool hasSamples = player != nullptr;
+    setSamplePlayer(std::move(player), hasSamples ? "factory:" + juce::String(preset->id) : juce::String());
+    withSamplePlayerLocked([this, hasSamples](SamplePlayer* sp) {
+        sampleMissing_ = hasSamples && (sp == nullptr || sp->zoneCount() == 0);
+    });
+
+    patch_.kind = PatchInfo::Kind::Factory;
+    patch_.id = preset->id;
+    patch_.name = preset->name;
+    hasPatch_ = true;
+    return true;
+}
+
+bool OpenSynthProcessor::loadFactoryPresetById(const juce::String& id)
+{
+    return loadFactoryPreset(findFactoryPresetIndex(id));
+}
+
+bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
+{
+    if (!UserPresetManager::applyPreset(preset, apvts_))
+        return false;
+
+    if (preset.sample.isNotEmpty())
+    {
+        if (preset.sample != patch_.sample || sampleMissing_ || zonesEdited_ || preset.zones.isNotEmpty())
+            restoreSample(preset.sample);
+        applyZoneEdits(preset.zones);
+    }
+    else if (preset.engine.isNotEmpty() || preset.usesClassicEngine())
+    {
+        // Saved by this version without samples, or for the classic engine,
+        // which has no sample layer.
+        setSamplePlayer(nullptr, {});
+    }
+    // else: a 2.3.0-or-older preset with a sample layer. It never said which
+    // samples it wants, so whatever is loaded stays, as it did then.
+
+    patch_.kind = PatchInfo::Kind::User;
+    patch_.id = {};
+    patch_.name = preset.name;
+    hasPatch_ = true;
+    return true;
+}
+
+bool OpenSynthProcessor::loadSampleFile(const juce::File& file)
+{
+    if (synth_.getEngine() == nullptr)
+        synth_.prepare(currentSampleRate(), preparedBlockSize_ > 0 ? preparedBlockSize_ : 512);
+    auto player = buildSamplePlayerForFile(file, currentSampleRate());
+    if (player == nullptr)
+        return false;
+    setSamplePlayer(std::move(player), "file:" + file.getFullPathName());
+    return true;
+}
+
+void OpenSynthProcessor::clearSample()
+{
+    setSamplePlayer(nullptr, {});
+    if (auto* mix = apvts_.getParameter("sampleMix"))
+        mix->setValueNotifyingHost(0.0f);
 }
 
 juce::File OpenSynthProcessor::getUserPresetsDir() const
@@ -467,6 +902,7 @@ void OpenSynthProcessor::saveUserPreset(const juce::String& name, const juce::St
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     xml->setAttribute("presetName", name);
     xml->setAttribute("presetCategory", category);
+    xml->setAttribute("engine", engineModeName(getEngineMode()));
     xml->writeTo(file);
 }
 
@@ -486,7 +922,8 @@ bool OpenSynthProcessor::loadUserPreset(const juce::String& name)
     auto xml = juce::XmlDocument::parse(file);
     if (xml != nullptr && xml->hasTagName(apvts_.state.getType()))
     {
-        apvts_.replaceState(presetStateWithPulseWidthDefaults(*xml));
+        setEngineMode(engineModeForState(*xml));
+        apvts_.replaceState(stateWithNewParameterDefaults(*xml));
         return true;
     }
     return false;

@@ -343,11 +343,20 @@ void SynthEngine::process(AudioBuffer& output) {
     }
     const float voiceMixScale = 1.0f / std::sqrt(static_cast<float>(std::max(1, activeVoiceCount)));
 
-    // Update per-block LFO (using part 0's LFOs for global modulation)
-    float lfo1Val = parts_[0].lfo1.process();
-    float lfo2Val = parts_[0].lfo2.process();
+    // Part 0's LFOs modulate all parts. They run per sample.
+    LFO& lfo1 = parts_[0].lfo1;
+    LFO& lfo2 = parts_[0].lfo2;
+    const bool lfo1On = lfo1.active();
+    const bool lfo2On = lfo2.active();
+    if (activeVoiceCount > 0 && !hadVoices_) {
+        lfo1.restart();
+        lfo2.restart();
+    }
+    hadVoices_ = activeVoiceCount > 0;
 
     for (uint32_t frame = 0; frame < numFrames; frame++) {
+        const float lfo1Val = lfo1On ? lfo1.process() : 0.0f;
+        const float lfo2Val = lfo2On ? lfo2.process() : 0.0f;
         for (auto& part : parts_) {
             part.osc1.advancePulseWidth(sampleRate_);
             part.osc2.advancePulseWidth(sampleRate_);
@@ -495,13 +504,15 @@ void SynthEngine::process(AudioBuffer& output) {
             }
 
             // Apply filter
-            float filterMod = 0.0f;
-            if (part.lfo1.target() == LFO::Target::FILTER) filterMod += lfo1Val;
-            if (part.lfo2.target() == LFO::Target::FILTER) filterMod += lfo2Val;
-            filterMod += part.modWheel; // map mod wheel to filter cutoff
+            // The LFO moves the cutoff by up to two octaves each way, whatever
+            // the filter envelope amount is.
+            float lfoSemis = 0.0f;
+            if (part.lfo1.target() == LFO::Target::FILTER) lfoSemis += lfo1Val * 24.0f;
+            if (part.lfo2.target() == LFO::Target::FILTER) lfoSemis += lfo2Val * 24.0f;
+            const float filterMod = part.modWheel; // map mod wheel to filter cutoff
 
             float monoMix = (voiceLeft + voiceRight) * 0.5f;
-            float filtered = part.filter.process(monoMix, filterEnv + filterMod, sampleRate_, voice->midiNote, voice->filterState);
+            float filtered = part.filter.process(monoMix, filterEnv + filterMod, sampleRate_, voice->midiNote, voice->filterState, lfoSemis);
 
             // Instrument realism processing (body resonance, key click)
             filtered = voice->realism.process(filtered, voice->velocity, sampleRate_, voice->noteAge);
@@ -519,10 +530,10 @@ void SynthEngine::process(AudioBuffer& output) {
         }
 
         // Apply LFO amplitude modulation (using part 0 LFOs for global amp mod)
-        float ampMod = 0.0f;
-        if (parts_[0].lfo1.target() == LFO::Target::AMPLITUDE) ampMod += lfo1Val;
-        if (parts_[0].lfo2.target() == LFO::Target::AMPLITUDE) ampMod += lfo2Val;
-        ampMod = 1.0f - std::abs(ampMod) * 0.5f;
+        // Tremolo between full level and 1 - depth, once per LFO cycle.
+        float ampMod = 1.0f;
+        if (lfo1On && lfo1.target() == LFO::Target::AMPLITUDE) ampMod *= 1.0f - 0.5f * (lfo1.depth() - lfo1Val);
+        if (lfo2On && lfo2.target() == LFO::Target::AMPLITUDE) ampMod *= 1.0f - 0.5f * (lfo2.depth() - lfo2Val);
 
         leftOut *= ampMod;
         rightOut *= ampMod;

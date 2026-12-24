@@ -66,6 +66,11 @@ juce_add_plugin(OpenSynth
     FORMATS ${OPEN_SYNTH_FORMATS}
     PRODUCT_NAME "Open Synth"
     BUNDLE_ID "com.synthalorian.opensynth"
+    # An instrument with MIDI input. Without these the VST3 and AU have no note
+    # input, and hosts list them as audio effects.
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    VST3_CATEGORIES Instrument Synth
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Open Synth needs microphone access for audio recording."
     # iOS specific
@@ -189,9 +194,15 @@ set(DSP_SOURCES
     dsp/fx_spectral_freeze.cpp
 )
 
+# Frozen 2.2.0 sound engine (namespace opensynth_classic220). Plays presets
+# and host states that carry no engine stamp, so the preset packs keep
+# sounding like their previews. Do not edit these files: see classic220/README.md.
+file(GLOB CLASSIC220_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/classic220/*.cpp)
+
 target_sources(OpenSynth PRIVATE 
     ${OPENSYNTH_SOURCES}
     ${DSP_SOURCES}
+    ${CLASSIC220_SOURCES}
 )
 
 target_include_directories(OpenSynth PRIVATE 
@@ -485,6 +496,88 @@ target_compile_definitions(preset_render_gate PRIVATE
     JUCE_USE_CURL=0
 )
 
+# ── Engine mode (classic 2.2.0 engine vs current engine) ────────────────────
+add_executable(engine_mode_test
+    tests/engine_mode_test.cpp
+)
+target_include_directories(engine_mode_test PRIVATE src dsp include)
+target_link_libraries(engine_mode_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+)
+target_compile_definitions(engine_mode_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+# ── Plugin core (patch state, samples in the project, audio path) ───────────
+add_executable(patch_state_test
+    tests/patch_state_test.cpp
+)
+target_include_directories(patch_state_test PRIVATE src dsp include)
+target_link_libraries(patch_state_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+)
+target_compile_definitions(patch_state_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+# ── Window (layout, patch safety, closing while audio runs) ─────────────────
+add_executable(window_test
+    tests/window_test.cpp
+)
+target_include_directories(window_test PRIVATE src dsp include)
+target_link_libraries(window_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+)
+target_compile_definitions(window_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+# ── Modulation (LFO, phaser level, effect swaps, zone edits, realism) ───────
+add_executable(modulation_test
+    tests/modulation_test.cpp
+)
+target_include_directories(modulation_test PRIVATE src dsp include)
+target_link_libraries(modulation_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+)
+target_compile_definitions(modulation_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+# ── Pack sound lock (paid preset packs vs their shipped previews) ───────────
+# Not in ctest: the packs are not in this repository. See docs/PACK_SOUND_LOCK.md.
+add_executable(pack_sound_lock
+    tests/pack_sound_lock.cpp
+)
+target_include_directories(pack_sound_lock PRIVATE src dsp include)
+target_link_libraries(pack_sound_lock PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_dsp
+)
+target_compile_definitions(pack_sound_lock PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_USE_OGGVORBIS=1
+)
+
 # ── Offline demo renderer (headless) ─────────────────────────────────────────
 add_executable(demo_render
     tools/demo_render.cpp
@@ -537,7 +630,7 @@ target_link_libraries(pulse_width_test PRIVATE
 target_compile_definitions(pulse_width_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 enable_testing()
-foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test)
+foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test patch_state_test window_test modulation_test)
     add_test(NAME ${test_target} COMMAND ${test_target})
     set_tests_properties(${test_target} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 180)

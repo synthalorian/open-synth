@@ -7,6 +7,7 @@
 namespace opensynth {
 class SynthEngine;
 class FxProcessor;
+class SamplePlayer;
 }
 
 namespace opensynth {
@@ -21,6 +22,10 @@ public:
     void prepare(double sampleRate, int maxBlockSize);
     void render(juce::AudioBuffer<float>& output, const juce::MidiBuffer& midi);
     void reset();
+
+    // Put a sample player (or none) into the engine and get the previous one
+    // back. The caller must keep the audio thread out while this runs.
+    std::unique_ptr<SamplePlayer> swapSamplePlayer(std::unique_ptr<SamplePlayer> player);
 
     // Parameter setters (called from editor -> processor -> here)
     void setOsc1Waveform(int w);
@@ -53,11 +58,18 @@ public:
 
     void setLfo1Rate(float hz);
     void setLfo1Depth(float d);
+    void setLfo1Waveform(int waveform); // 0-6, see LFO::Waveform
+    void setLfo1Target(int target);     // 0=none, 1=pitch, 2=filter, 3=amp
 
     void setMasterVolume(float vol);
 
     void setFxEnabled(int slot, bool e);
-    void setFxType(int slot, int type);
+    void setFxType(int slot, int type); // allocates: not for the audio thread
+    // The same in two steps: build an effect anywhere, then swap it in while
+    // the audio thread is held off. The previous one comes back to be freed.
+    int getFxType(int slot) const;
+    std::unique_ptr<FxProcessor> buildFx(int type);
+    std::unique_ptr<FxProcessor> exchangeFx(int slot, std::unique_ptr<FxProcessor> fx);
     void setFxParam(int slot, int param, float value);
 
     // Arpeggiator
@@ -93,14 +105,11 @@ public:
     // Engine access (for sample player configuration)
     SynthEngine* getEngine() const { return engine_.get(); }
 
-    // Oscilloscope: get the last rendered interleaved buffer (left + right mixed)
-    std::vector<float> getLastAudioBuffer() const;
-
 private:
     std::unique_ptr<SynthEngine> engine_;
     std::vector<float> tempBuffer_;
-    std::vector<float> scopeBuffer_; // copy for thread-safe UI read
-    mutable juce::CriticalSection scopeLock_;
+    bool fxSlotEnabled_[4] = {false, false, false, false}; // index 1-3
+    void handleMidi(const juce::MidiMessage& message);
     double sampleRate_ = 48000.0;
     int blockSize_ = 512;
 };

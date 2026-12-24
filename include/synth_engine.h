@@ -311,6 +311,7 @@ public:
     // Sample player accessor
     SamplePlayer* getSamplePlayer() const { return samplePlayer_.get(); }
     void setSamplePlayer(std::unique_ptr<SamplePlayer> sp) { samplePlayer_ = std::move(sp); }
+    std::unique_ptr<SamplePlayer> takeSamplePlayer() { return std::move(samplePlayer_); }
 
     // Sample rate accessor
     double getSampleRate() const { return sampleRate_; }
@@ -320,6 +321,7 @@ private:
     std::unique_ptr<SamplePlayer> samplePlayer_;
 
     float masterVolume_ = 0.8f;
+    bool hadVoices_ = false; // in the block before: the LFOs restart after silence
 
     // Solo tracking
     bool anySolo_ = false;

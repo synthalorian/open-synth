@@ -1,5 +1,8 @@
 #include "preset_data.h"
 #include "synth_engine_wrapper.h"
+#include "engine_mode.h"
+#include "preset_library_full.h"
+#include <string>
 #include "synth_engine.h"
 #include "sample_player.h"
 #include <juce_core/juce_core.h>
@@ -50,6 +53,8 @@ void applyPresetToEngine(const PresetData& p, SynthEngineWrapper& e)
     // LFO 1
     e.setLfo1Rate(clamp(p.lfo1Rate, 0.1f, 20.0f));
     e.setLfo1Depth(clamp(p.lfo1Depth, 0.0f, 1.0f));
+    e.setLfo1Waveform(p.lfo1Waveform);
+    e.setLfo1Target(p.lfo1Target);
 
     // Master — ensure we don't blow ears out
     e.setMasterVolume(clamp(p.masterVolume, 0.0f, 1.0f));
@@ -132,6 +137,21 @@ juce::File getSampleManifestPath(const char* id)
                    .getChildFile("OpenSynth/samples/manifests").getChildFile(fileName);
     if (manifest.existsAsFile()) return manifest;
 
+   #if JUCE_LINUX || JUCE_BSD
+    // 2d. Per-user shared library, where packaging/linux/install.sh puts the
+    //     samples once for all formats: $XDG_DATA_HOME or ~/.local/share
+    {
+        const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+        const auto xdg = juce::SystemStats::getEnvironmentVariable("XDG_DATA_HOME", {});
+        for (const auto& base : {juce::File::isAbsolutePath(xdg) ? juce::File(xdg) : juce::File(),
+                                 home.getChildFile(".local/share")}) {
+            if (base == juce::File()) continue;
+            manifest = base.getChildFile("opensynth/samples/manifests").getChildFile(fileName);
+            if (manifest.existsAsFile()) return manifest;
+        }
+    }
+   #endif
+
     // 3. User data directory — the canonical install location for plugin
     //    (VST3/CLAP) use, where the "executable" is the DAW, not Open Synth.
     //    Linux: ~/.config/OpenSynth/samples
@@ -199,8 +219,57 @@ void configureSamplePlayerForPreset(const PresetData& p, SynthEngineWrapper& syn
     }
 }
 
+std::unique_ptr<SamplePlayer> buildSamplePlayerForPreset(const PresetData& p, double sampleRate)
+{
+    if (p.sampleMix <= 0.0f)
+        return nullptr;
+
+    auto player = std::make_unique<SamplePlayer>();
+    player->prepare(sampleRate);
+    player->setMixLevel(p.sampleMix);
+    loadSampleForPreset(p, *player);
+    return player;
+}
+
+std::unique_ptr<SamplePlayer> buildSamplePlayerForFile(const juce::File& file, double sampleRate)
+{
+    if (!file.existsAsFile())
+        return nullptr;
+
+    auto player = std::make_unique<SamplePlayer>();
+    player->prepare(sampleRate);
+    const auto path = file.getFullPathName().toStdString();
+    const bool ok = file.hasFileExtension("json") ? player->loadMultiSample(path)
+                                                  : player->loadSample(path, 60, 0, 127);
+    if (!ok)
+        return nullptr;
+    return player;
+}
+
+int getNumFactoryPresets() { return kNumFullPresets; }
+
+const PresetData* getFactoryPreset(int index)
+{
+    return index >= 0 && index < kNumFullPresets ? &kFullPresets[index] : nullptr;
+}
+
+int findFactoryPresetIndex(const juce::String& id)
+{
+    if (id.isEmpty())
+        return -1;
+    const auto wanted = id.toStdString();
+    for (int i = 0; i < kNumFullPresets; ++i)
+        if (wanted == kFullPresets[i].id)
+            return i;
+    return -1;
+}
+
 void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState& apvts)
 {
+    // Factory presets are voiced for the current engine.
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+        host->setEngineMode(EngineMode::Modern);
+
     auto setFloat = [&](const juce::String& id, float v) {
         if (auto* param = apvts.getParameter(id))
             param->setValueNotifyingHost(param->convertTo0to1(v));
@@ -244,6 +313,18 @@ void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState&
 
     setFloat("lfo1Rate", p.lfo1Rate);
     setFloat("lfo1Depth", p.lfo1Depth);
+    setInt("lfo1Waveform", p.lfo1Waveform);
+    setInt("lfo1Target", p.lfo1Target);
+
+    // The realism values in the factory library are not voiced yet (they move
+    // whole categories by 1-3 dB), so factory presets play without them. Reset
+    // the controls: settings of the patch before must not colour this one.
+    setInt("realismBodyType", 0);
+    setFloat("realismBodyMix", 0.0f);
+    setFloat("realismClickMix", 0.0f);
+    setFloat("realismSympatheticMix", 0.0f);
+    setInt("realismAttackCurve", 0);
+    setFloat("realismBrightnessSens", 0.0f);
 
     setFloat("masterVolume", p.masterVolume);
 

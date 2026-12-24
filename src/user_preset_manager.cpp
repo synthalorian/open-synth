@@ -1,4 +1,5 @@
 #include "user_preset_manager.h"
+#include "engine_mode.h"
 
 namespace opensynth {
 
@@ -15,6 +16,12 @@ juce::var UserPreset::toJSON() const
 
     obj->setProperty("parameters", parameterValues);
     obj->setProperty("creationTime", creationTime.toMilliseconds());
+    if (engine.isNotEmpty())
+        obj->setProperty("engine", engine);
+    if (sample.isNotEmpty())
+        obj->setProperty("sample", sample);
+    if (zones.isNotEmpty())
+        obj->setProperty("zones", zones);
 
     return juce::var(obj);
 }
@@ -36,8 +43,23 @@ std::optional<UserPreset> UserPreset::fromJSON(const juce::var& json)
 
     preset.parameterValues = json.getProperty("parameters", {});
     preset.creationTime = juce::Time(json.getProperty("creationTime", juce::int64(0)));
+    preset.engine = json.getProperty("engine", "").toString();
+    preset.sample = json.getProperty("sample", "").toString();
+    preset.zones = json.getProperty("zones", "").toString();
 
     return preset;
+}
+
+bool UserPreset::usesClassicEngine() const
+{
+    if (engine.isNotEmpty())
+        return engineModeFromName(engine) == EngineMode::Classic220;
+
+    // No stamp: written by 2.3.0 or older. Those play on the classic engine,
+    // except presets that use the sample layer, which the classic path of
+    // this version does not have.
+    const auto mix = parameterValues.getProperty("sampleMix", 0.0);
+    return !(mix.isDouble() || mix.isInt() ? (double)mix > 0.0 : false);
 }
 
 UserPresetManager::UserPresetManager()
@@ -56,7 +78,8 @@ UserPresetManager::UserPresetManager(const juce::File& presetsDirectory)
 // sound), not keep whatever value is currently set.
 bool UserPresetManager::resetsToDefaultWhenMissing(const juce::String& paramID)
 {
-    return paramID == "osc1PulseWidth" || paramID == "osc2PulseWidth";
+    return paramID == "osc1PulseWidth" || paramID == "osc2PulseWidth"
+        || paramID == "lfo1Waveform" || paramID == "lfo1Target";
 }
 
 juce::String UserPresetManager::getParameterKey(const juce::AudioProcessorParameter& param)
@@ -169,6 +192,18 @@ bool UserPresetManager::savePreset(const juce::String& name, const juce::String&
 
     // Capture all parameter values, keyed by stable parameter ID
     preset.parameterValues = captureParameters(apvts.processor.getParameters());
+    // A preset is saved for the engine it was heard on.
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+    {
+        preset.engine = engineModeName(host->getEngineMode());
+        if (host->getEngineMode() == EngineMode::Modern)
+        {
+            preset.sample = host->getSampleSource();
+            preset.zones = host->getZoneEdits();
+        }
+    }
+    else
+        preset.engine = engineModeName(EngineMode::Modern);
 
     auto presets = getUserPresets();
 
@@ -193,8 +228,16 @@ bool UserPresetManager::savePreset(const juce::String& name, const juce::String&
 
 bool UserPresetManager::loadPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts)
 {
+    return applyPreset(preset, apvts);
+}
+
+bool UserPresetManager::applyPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts)
+{
     if (!preset.parameterValues.isObject())
         return false;
+
+    if (auto* host = dynamic_cast<EngineModeHost*>(&apvts.processor))
+        host->setEngineMode(preset.usesClassicEngine() ? EngineMode::Classic220 : EngineMode::Modern);
 
     return applyParameters(preset.parameterValues, apvts.processor.getParameters()) >= 0;
 }

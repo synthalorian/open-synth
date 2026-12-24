@@ -17,6 +17,7 @@ public:
     };
 
     enum class Target : int {
+        NONE = -1,
         PITCH = 0,
         FILTER = 1,
         AMPLITUDE = 2,
@@ -42,7 +43,13 @@ public:
 
     void prepare(double sampleRate);
     void reset();
+    // Start the cycle again, for a note played out of silence. Volume starts
+    // at its loudest point, so that short sounds keep their attack.
+    void restart();
+    // One sample. Call it once per sample, not once per block.
     float process();
+    // False when it has nothing to do, so callers can skip it.
+    bool active() const { return target_ != Target::NONE && depth_ > 0.0f; }
     float getValue() const { return value_; }
     Target target() const { return target_; }
 
@@ -56,7 +63,7 @@ private:
     Waveform waveform_ = Waveform::SINE;
     float rate_ = 1.0f;
     float depth_ = 0.5f;
-    Target target_ = Target::FILTER;
+    Target target_ = Target::NONE;
     float fadeIn_ = 0.0f;   // Seconds
     bool tempoSync_ = false;
     int tempoNoteDivision_ = 4; // Quarter note
@@ -69,7 +76,9 @@ private:
     // S&H / random walk state
     float currentTarget_ = 0.0f;
     float previousTarget_ = 0.0f;
-    float smoothPhase_ = 0.0f; // For smoothed S&H interpolation
+    float walkTarget_ = 0.0f;
+    float shaped_ = 0.0f;      // waveform after de-clicking
+    bool shapedPrimed_ = false;
 
     // Fade-in tracking
     float fadeInPhase_ = 0.0f;

@@ -57,7 +57,7 @@ public:
     float drive() const { return drive_; }
     float envRangeSemitones() const { return envRangeSemis_; }
 
-    float process(float input, float envMod, double sampleRate, int midiNote, FilterState& state);
+    float process(float input, float envMod, double sampleRate, int midiNote, FilterState& state, float extraSemis = 0.0f);
     float process(float input, float envMod, double sampleRate, int midiNote = 69);
 
     void reset(FilterState& state);

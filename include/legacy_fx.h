@@ -184,8 +184,9 @@ private:
     float phaserFeedback_ = 0.3f;
     float phaserMix_ = 0.3f;
     float phaserPhase_ = 0.0f;
-    float phaserState1L_ = 0.0f, phaserState2L_ = 0.0f;
-    float phaserState1R_ = 0.0f, phaserState2R_ = 0.0f;
+    static constexpr int PHASER_STAGES = 4;
+    float phaserState_[2][PHASER_STAGES] = {};
+    float phaserLast_[2] = {};
 
     // Drive params
     float driveAmount_ = 0.5f;

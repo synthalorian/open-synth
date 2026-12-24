@@ -1,0 +1,415 @@
+// Window tests, without a display: opens the real editor component.
+//
+//   - every control lies fully inside its panel and no two controls overlap
+//   - the layout is the same at every window size (it is scaled as a whole)
+//   - opening and closing the window leaves a restored patch untouched
+//   - the audio path keeps running while the window closes
+//
+// Usage: window_test [--png <file>] [--user-preset <user_presets.json> <name>]
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "message_loop.h"
+#include "plugin_editor.h"
+#include "plugin_processor.h"
+#include "fx_engine.h"
+#include "arpeggiator.h"
+#include "preset_data.h"
+#include "user_preset_manager.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <thread>
+
+using namespace opensynth;
+
+static int g_failures = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++g_failures;                                               \
+        }                                                               \
+    } while (0)
+
+static juce::String describe(const juce::Component& c)
+{
+    juce::String text = typeid(c).name();
+    if (auto* label = dynamic_cast<const juce::Label*>(&c)) text << " \"" << label->getText() << "\"";
+    if (auto* button = dynamic_cast<const juce::Button*>(&c)) text << " \"" << button->getButtonText() << "\"";
+    if (c.getName().isNotEmpty()) text << " (" << c.getName() << ")";
+    return text + " " + c.getBounds().toString();
+}
+
+// Controls that are leaves for the layout: JUCE lays out what is inside.
+static bool isControl(const juce::Component& c)
+{
+    return dynamic_cast<const juce::Slider*>(&c) || dynamic_cast<const juce::Button*>(&c)
+        || dynamic_cast<const juce::ComboBox*>(&c) || dynamic_cast<const juce::Label*>(&c)
+        || dynamic_cast<const juce::Viewport*>(&c) || dynamic_cast<const juce::TextEditor*>(&c);
+}
+
+static int checkLayout(const juce::Component& parent)
+{
+    int controls = 0;
+    std::vector<const juce::Component*> visible;
+    for (auto* child : parent.getChildren())
+    {
+        if (!child->isVisible()) continue;
+        if (child->getBounds().isEmpty())
+        {
+            std::printf("FAIL no room for %s in %s\n", describe(*child).toRawUTF8(), describe(parent).toRawUTF8());
+            ++g_failures;
+            continue;
+        }
+        if (!parent.getLocalBounds().contains(child->getBounds()))
+        {
+            std::printf("FAIL cut off: %s in %s\n", describe(*child).toRawUTF8(), describe(parent).toRawUTF8());
+            ++g_failures;
+        }
+        // the short-lived message label floats over the panels on purpose
+        auto* label = dynamic_cast<const juce::Label*>(child);
+        if (label == nullptr || label->getText().isNotEmpty())
+            visible.push_back(child);
+        if (isControl(*child)) ++controls;
+        else controls += checkLayout(*child);
+    }
+    for (size_t i = 0; i < visible.size(); ++i)
+        for (size_t j = i + 1; j < visible.size(); ++j)
+            if (visible[i]->getBounds().intersects(visible[j]->getBounds()))
+            {
+                std::printf("FAIL overlap: %s and %s\n", describe(*visible[i]).toRawUTF8(), describe(*visible[j]).toRawUTF8());
+                ++g_failures;
+            }
+    return controls;
+}
+
+static juce::ComboBox* findMenu(juce::Component& parent, const juce::String& id)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (auto* menu = dynamic_cast<juce::ComboBox*>(child); menu && menu->getComponentID() == id) return menu;
+        if (auto* found = findMenu(*child, id)) return found;
+    }
+    return nullptr;
+}
+
+// Every value shows its own menu item, and picking that item sets that value.
+static void checkMenu(OpenSynthProcessor& proc, juce::Component& editor, const juce::String& id, int count,
+                      const std::function<bool(int, const juce::String&)>& nameFits)
+{
+    auto* menu = findMenu(editor, id);
+    auto* param = proc.getParameters().getParameter(id);
+    CHECK(menu != nullptr && param != nullptr);
+    if (menu == nullptr || param == nullptr) return;
+    CHECK(menu->getNumItems() == count);
+    int wrong = 0;
+    for (int value = 0; value < count; ++value)
+    {
+        param->setValueNotifyingHost(param->convertTo0to1((float)value));
+        const auto shown = menu->getText();
+        const bool shows = menu->getSelectedId() == value + 1 && nameFits(value, shown);
+        menu->setSelectedId(value == 0 ? 2 : 1, juce::sendNotificationSync);
+        menu->setSelectedId(value + 1, juce::sendNotificationSync);
+        const bool picks = juce::roundToInt(param->convertFrom0to1(param->getValue())) == value;
+        if (!shows || !picks)
+        {
+            if (++wrong <= 5) std::printf("FAIL %s value %d: menu shows \"%s\"%s\n", id.toRawUTF8(), value, shown.toRawUTF8(), picks ? "" : ", picking it sets another value");
+            ++g_failures;
+        }
+    }
+    std::printf("%s: %d menu entries checked, %d wrong\n", id.toRawUTF8(), count, wrong);
+}
+
+template <typename Type>
+static Type* findFirst(juce::Component& parent, const std::function<bool(Type&)>& fits)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (auto* match = dynamic_cast<Type*>(child); match != nullptr && fits(*match)) return match;
+        if (auto* found = findFirst<Type>(*child, fits)) return found;
+    }
+    return nullptr;
+}
+
+static const juce::Component* contentOf(const juce::AudioProcessorEditor& editor)
+{
+    for (auto* child : editor.getChildren())
+        if (child->getNumChildComponents() > 10) return child;
+    return nullptr;
+}
+
+// Run the message loop for a while, then carry on with the next step. The
+// loop can only be left once, so the steps are chained inside it.
+static void runSteps(std::vector<std::function<void()>> steps, int pauseMs)
+{
+    auto queue = std::make_shared<std::vector<std::function<void()>>>(std::move(steps));
+    auto next = std::make_shared<std::function<void(size_t)>>();
+    auto finished = std::make_shared<bool>(false);
+    *next = [queue, next, finished, pauseMs](size_t i) {
+        if (i >= queue->size()) { *finished = true; return; }
+        (*queue)[i]();
+        juce::Timer::callAfterDelay(pauseMs, [next, i] { (*next)(i + 1); });
+    };
+    juce::MessageManager::callAsync([next] { (*next)(0); });
+    CHECK(runMessagesUntil([finished] { return *finished; }, 60000)); // every step ran
+    *next = nullptr;
+}
+
+int main(int argc, char** argv)
+{
+    auto home = juce::File::createTempFile("open-synth-window-test");
+    home.createDirectory();
+#if JUCE_LINUX || JUCE_MAC
+    // The window saves its favourites and last preset: keep that out of the real home.
+    setenv("HOME", home.getFullPathName().toRawUTF8(), 1);
+    unsetenv("XDG_CONFIG_HOME");
+#endif
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::String png, presetFile, presetName;
+    for (int i = 1; i < argc; ++i)
+    {
+        const juce::String arg(argv[i]);
+        if (arg == "--png" && i + 1 < argc) png = argv[++i];
+        else if (arg == "--user-preset" && i + 2 < argc) { presetFile = argv[++i]; presetName = argv[++i]; }
+    }
+
+    // ── Layout, with an effect chosen in every slot so its knobs show ──
+    std::unique_ptr<OpenSynthProcessor> pictureProc;
+    std::unique_ptr<juce::AudioProcessorEditor> pictureEditor;
+    {
+        auto owned = std::make_unique<OpenSynthProcessor>();
+        auto& proc = *owned;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 512);
+        proc.prepareToPlay(48000.0, 512);
+        CHECK(proc.loadFactoryPreset(0));
+        if (presetFile.isNotEmpty())
+        {
+            const auto json = juce::JSON::parse(juce::File(presetFile));
+            if (auto* list = json.getArray())
+                for (const auto& item : *list)
+                    if (auto preset = UserPreset::fromJSON(item); preset && preset->name == presetName)
+                        CHECK(proc.applyUserPreset(*preset));
+        }
+        if (presetFile.isEmpty())
+            for (const char* id : {"fx1Type", "fx2Type", "fx3Type"})
+                if (auto* p = proc.getParameters().getParameter(id))
+                    p->setValueNotifyingHost(p->convertTo0to1(4.0f));
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
+        CHECK(editor != nullptr);
+        CHECK(editor->isResizable());
+        const auto* content = contentOf(*editor);
+        CHECK(content != nullptr);
+        if (content != nullptr)
+        {
+            const int controls = checkLayout(*content);
+            std::printf("%d controls laid out\n", controls);
+            CHECK(controls > 70);
+            const auto design = content->getLocalBounds();
+            for (int width : {700, 1000, 1400, 2100})
+            {
+                editor->setSize(width, juce::roundToInt(width * (double)design.getHeight() / design.getWidth()));
+                CHECK(content->getLocalBounds() == design);
+                const auto shown = editor->getLocalArea(content, design);
+                CHECK(std::abs(shown.getWidth() - editor->getWidth()) <= 1);
+                CHECK(std::abs(shown.getHeight() - editor->getHeight()) <= 1);
+            }
+            editor->setSize(design.getWidth(), design.getHeight());
+        }
+        if (png.isEmpty())
+        {
+            for (const char* id : {"fx1Type", "fx2Type", "fx3Type"})
+                checkMenu(proc, *editor, id, 66, [](int value, const juce::String& text) {
+                    const juce::String engineName(FxProcessor::getDescriptor(value).name);
+                    return text.containsIgnoreCase(engineName);
+                });
+            const auto named = [](int, const juce::String& text) { return text.isNotEmpty(); };
+            checkMenu(proc, *editor, "lfo1Target", 4, named);
+            checkMenu(proc, *editor, "lfo1Waveform", 7, named);
+            checkMenu(proc, *editor, "arpPattern", Arpeggiator::PATTERN_COUNT_BUILTIN, [](int value, const juce::String& text) {
+                return text == Arpeggiator().patternName(value);
+            });
+        }
+        if (png.isNotEmpty())
+        {
+            juce::AudioBuffer<float> buffer(2, 512);
+            for (int b = 0; b < 40; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 48, 0.8f), 0);
+                buffer.clear();
+                proc.processBlock(buffer, midi);
+            }
+            pictureProc = std::move(owned);
+            pictureEditor = std::move(editor);
+        }
+    }
+
+    // ── First size, and the size kept with the project ────────────────
+    {
+        OpenSynthProcessor src;
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> editor(src.createEditorIfNeeded());
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (display == nullptr || display->userArea.getWidth() > 1500) CHECK(editor->getWidth() > 1000);
+            editor->setSize(1050, 645);
+
+            // full-window pages cover the window at any size
+            const auto* content = contentOf(*editor);
+            for (const char* name : {"Presets", "Setlist"})
+            {
+                auto* button = findFirst<juce::TextButton>(*editor, [name](juce::TextButton& b) { return b.getButtonText() == name; });
+                CHECK(button != nullptr && button->onClick);
+                if (button == nullptr || !button->onClick) continue;
+                button->onClick();
+                auto* page = content->getChildComponent(content->getNumChildComponents() - 1);
+                CHECK(page->isVisible() && page->getBounds() == content->getLocalBounds());
+                checkLayout(*page);
+                page->setVisible(false);
+            }
+        }
+        juce::MemoryBlock state;
+        src.getStateInformation(state);
+        OpenSynthProcessor dst;
+        dst.setStateInformation(state.getData(), (int)state.getSize());
+        std::unique_ptr<juce::AudioProcessorEditor> editor(dst.createEditorIfNeeded());
+        CHECK(editor->getWidth() == 1050 && editor->getHeight() == 645);
+    }
+
+    // ── Search in the browser, click the first hit: it must load ──────
+    {
+        OpenSynthProcessor proc;
+        CHECK(proc.loadFactoryPreset(0));
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
+        auto* open = findFirst<juce::TextButton>(*editor, [](juce::TextButton& b) { return b.getButtonText() == "Presets"; });
+        auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+        CHECK(open != nullptr && browser != nullptr);
+        if (open != nullptr && browser != nullptr)
+        {
+            open->onClick();
+            auto* search = findFirst<juce::TextEditor>(*browser, [](juce::TextEditor&) { return true; });
+            auto* list = findFirst<juce::ListBox>(*browser, [](juce::ListBox&) { return true; });
+            // text changes are sent through the message queue: call the listener's part directly
+            search->setText("Honky Tonk", false);
+            browser->refreshUserPresets();
+            browser->setCategoryFilter("");
+            CHECK(browser->getNumDisplayedPresets() > 0);
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent click(juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys::leftButtonModifier,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, list, list, now, {}, now, 1, false);
+            list->selectRow(0); // what the mouse press does; the row is selected already
+            if (browser->isVisible()) list->getListBoxModel()->listBoxItemClicked(0, click);
+            std::printf("search and click loaded \"%s\"\n", proc.getPatchInfo().name.toRawUTF8());
+            CHECK(proc.getPatchInfo().name.startsWith("Honky Tonk"));
+            CHECK(!browser->isVisible());
+        }
+    }
+
+    // ── The zone editor has room for all its controls ─────────────────
+    {
+        const auto wavFile = home.getChildFile("tone.wav");
+        juce::AudioBuffer<float> tone(1, 4800);
+        for (int i = 0; i < tone.getNumSamples(); ++i) tone.setSample(0, i, 0.5f * std::sin((float)i * 0.034f));
+        {
+            juce::WavAudioFormat wav;
+            auto stream = wavFile.createOutputStream();
+            std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(), 48000.0, 1, 16, {}, 0));
+            CHECK(writer != nullptr);
+            if (writer != nullptr) { stream.release(); writer->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples()); }
+        }
+        OpenSynthProcessor proc;
+        CHECK(proc.loadFactoryPreset(0));
+        CHECK(proc.loadSampleFile(wavFile));
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
+        auto* open = findFirst<juce::TextButton>(*editor, [](juce::TextButton& b) { return b.getButtonText() == "Edit Zones"; });
+        CHECK(open != nullptr && open->onClick);
+        if (open != nullptr && open->onClick) open->onClick();
+        auto* zones = findFirst<ZoneEditor>(*editor, [](ZoneEditor&) { return true; });
+        CHECK(zones != nullptr);
+        if (zones != nullptr)
+        {
+            CHECK(checkLayout(*zones) >= 10);
+            CHECK(zones->getParentComponent()->getLocalBounds().contains(zones->getBounds()));
+            if (png.isNotEmpty())
+            {
+                const auto image = zones->createComponentSnapshot(zones->getLocalBounds());
+                juce::File file(juce::File::getCurrentWorkingDirectory().getChildFile(png).getSiblingFile("zones.png"));
+                file.deleteFile();
+                juce::FileOutputStream out(file);
+                juce::PNGImageFormat().writeImageToStream(image, out);
+            }
+        }
+    }
+
+    // ── Opening and closing the window leaves a restored patch alone ───
+    {
+        OpenSynthProcessor src;
+        CHECK(src.loadFactoryPreset(3));
+        for (auto* p : src.getParameters().processor.getParameters())
+            p->setValueNotifyingHost(p->getValue() < 0.5f ? p->getValue() + 0.25f : p->getValue() - 0.25f);
+        juce::MemoryBlock state;
+        src.getStateInformation(state);
+
+        OpenSynthProcessor dst;
+        dst.setStateInformation(state.getData(), (int)state.getSize());
+        const auto& params = dst.getParameters().processor.getParameters();
+        std::vector<float> before;
+        for (auto* p : params) before.push_back(p->getValue());
+        { std::unique_ptr<juce::AudioProcessorEditor> editor(dst.createEditorIfNeeded()); }
+        int moved = 0;
+        for (int i = 0; i < params.size(); ++i)
+            if (std::abs(params[i]->getValue() - before[(size_t)i]) > 1.0e-6f) ++moved;
+        std::printf("opening the window moved %d of %d restored parameters\n", moved, params.size());
+        CHECK(moved == 0);
+        CHECK(dst.getPatchInfo().id == src.getPatchInfo().id);
+    }
+
+    // ── Audio keeps running while windows open and close ───────────────
+    {
+        OpenSynthProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 256);
+        proc.prepareToPlay(48000.0, 256);
+        std::atomic<bool> stop{false};
+        std::thread audio([&] {
+            juce::AudioBuffer<float> buffer(2, 256);
+            while (!stop.load())
+            {
+                juce::MidiBuffer midi;
+                buffer.clear();
+                proc.processBlock(buffer, midi);
+            }
+        });
+        std::unique_ptr<juce::AudioProcessorEditor> editor;
+        std::vector<std::function<void()>> steps;
+        steps.push_back([&] { // the window has had time to update by the next step
+            if (pictureEditor != nullptr) pictureEditor->repaint();
+        });
+        for (int i = 0; i < 5; ++i)
+        {
+            steps.push_back([&] { editor.reset(proc.createEditorIfNeeded()); });
+            steps.push_back([&] { editor.reset(); });
+        }
+        steps.push_back([&] {
+            if (pictureEditor == nullptr) return;
+            const auto image = pictureEditor->createComponentSnapshot(pictureEditor->getLocalBounds());
+            juce::File file(juce::File::getCurrentWorkingDirectory().getChildFile(png));
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat format;
+            CHECK(out.openedOk() && format.writeImageToStream(image, out));
+        });
+        runSteps(std::move(steps), 60);
+        stop.store(true);
+        audio.join();
+    }
+    pictureEditor = nullptr;
+    pictureProc = nullptr;
+
+    home.deleteRecursively();
+    std::printf(g_failures == 0 ? "window_test: OK\n" : "window_test: %d FAILED\n", g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

@@ -39,6 +39,7 @@ enum class VelocityLayer {
 };
 
 struct SampleZone {
+    int sourceIndex = -1;        // Position in the sample set as it was loaded
     int rootNote = 60;           // MIDI note the sample was recorded at
     int minNote = 0;             // Lowest note this zone covers
     int maxNote = 127;           // Highest note this zone covers
