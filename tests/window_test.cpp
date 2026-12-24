@@ -384,15 +384,41 @@ int main(int argc, char** argv)
             }
         });
         std::unique_ptr<juce::AudioProcessorEditor> editor;
+        auto openWindow = [&] {
+            editor.reset(proc.createEditorIfNeeded());
+            CHECK(editor != nullptr);
+        };
+        auto closeWindow = [&] { // as hosts do: without the call the next window is refused
+            proc.editorBeingDeleted(editor.get());
+            editor.reset();
+        };
         std::vector<std::function<void()>> steps;
         steps.push_back([&] { // the window has had time to update by the next step
             if (pictureEditor != nullptr) pictureEditor->repaint();
         });
         for (int i = 0; i < 5; ++i)
         {
-            steps.push_back([&] { editor.reset(proc.createEditorIfNeeded()); });
-            steps.push_back([&] { editor.reset(); });
+            steps.push_back(openWindow);
+            steps.push_back([&proc, i] { // new patch, engine and effect under the running audio
+                CHECK(proc.loadFactoryPreset(i * 700));
+                proc.setEngineMode(i % 2 == 0 ? EngineMode::Classic220 : EngineMode::Modern);
+                if (auto* p = proc.getParameters().getParameter("fx1Type")) p->setValueNotifyingHost(0.1f + 0.15f * (float)i);
+            });
+            steps.push_back(closeWindow);
         }
+        // "Save Preset" is still open when the window goes away: Save must not touch it
+        steps.push_back([&] {
+            openWindow();
+            auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+            CHECK(browser != nullptr && browser->onSavePresetRequested);
+            if (browser != nullptr && browser->onSavePresetRequested) browser->onSavePresetRequested();
+            CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 1);
+        });
+        steps.push_back([&] {
+            closeWindow();
+            if (auto* dialog = juce::ModalComponentManager::getInstance()->getModalComponent(0)) dialog->exitModalState(1);
+        });
+        steps.push_back([&] { CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0); });
         steps.push_back([&] {
             if (pictureEditor == nullptr) return;
             const auto image = pictureEditor->createComponentSnapshot(pictureEditor->getLocalBounds());

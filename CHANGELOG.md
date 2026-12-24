@@ -30,6 +30,8 @@ All notable changes to Open Synth are documented here.
 - Notes start at their exact position instead of at the start of the audio block, and changing the sample rate no longer detunes the synth.
 - Black keys are drawn and can be played with the mouse. Knobs show their position in their range, and labels are no longer cut off.
 - Closing the window while audio is running no longer risks a crash.
+- Closing the plugin window while "Save Preset" is open, then pressing Save, no longer crashes.
+- The window no longer leaks memory with every preset it loads.
 - The Linux uninstaller removes only the files it installed. It used to delete all of `~/.clap/samples`, and the Windows one all of `Common Files\CLAP\samples`, including other products' files.
 - Completed FX factory creation and descriptor/normalized-parameter contracts, implemented full-parallel routing and master mix, and corrected EQ/Resonant Filter/Parametric EQ instability.
 - Corrected Rotary mix/dry-stereo handling, removed Overdrive/Octaver DC and unbounded state, prevented the legacy Compressor's 0 dB threshold singularity, and flushed denormal FX tails.
