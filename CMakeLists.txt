@@ -66,6 +66,11 @@ juce_add_plugin(OpenSynth
     FORMATS ${OPEN_SYNTH_FORMATS}
     PRODUCT_NAME "Open Synth"
     BUNDLE_ID "com.synthalorian.opensynth"
+    # An instrument with MIDI input. Without these the VST3 and AU have no note
+    # input, and hosts list them as audio effects.
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    VST3_CATEGORIES Instrument Synth
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Open Synth needs microphone access for audio recording."
     # iOS specific

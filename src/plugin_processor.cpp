@@ -5,6 +5,11 @@
 #include "preset_data.h"
 #include "../classic220/synth_engine_wrapper.h"
 
+#if defined(JucePlugin_IsSynth)
+static_assert(JucePlugin_IsSynth && JucePlugin_WantsMidiInput,
+              "Open Synth must be built as an instrument with MIDI input, or the VST3 and AU stay silent");
+#endif
+
 namespace opensynth {
 
 using ClassicWrapper = opensynth_classic220::SynthEngineWrapper;
