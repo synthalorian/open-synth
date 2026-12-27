@@ -6,6 +6,7 @@
 #include "fx_engine.h"
 #include "synth_engine.h"
 #include "arpeggiator.h"
+#include <algorithm>
 
 namespace opensynth {
 
@@ -1352,7 +1353,7 @@ void PianoKeyboard::paint(juce::Graphics& g)
         if (!isBlackKey(note))
         {
             auto keyRect = getWhiteKeyRect(note);
-            bool pressed = pressedNote_ == note;
+            bool pressed = isPressed(note);
             bool isSplit = showSplit_ && note >= splitPoint_;
 
             g.setColour(pressed ? SynthColors::neonPurple() :
@@ -1370,7 +1371,7 @@ void PianoKeyboard::paint(juce::Graphics& g)
         if (isBlackKey(note))
         {
             auto keyRect = getBlackKeyRect(note);
-            bool pressed = pressedNote_ == note;
+            bool pressed = isPressed(note);
             bool isSplit = showSplit_ && note >= splitPoint_;
 
             juce::Colour keyColour = pressed ? SynthColors::hotPink() :
@@ -1445,20 +1446,16 @@ void PianoKeyboard::setSplitPoint(int note)
 
 void PianoKeyboard::setKeyPressed(int note)
 {
-    if (note >= 21 && note <= 108)
-    {
-        pressedNote_ = note;
-        repaint();
-    }
+    if (note < 0 || note > 127) return;
+    held_[static_cast<size_t>(note)].store(true);
+    repaint();
 }
 
 void PianoKeyboard::setKeyReleased(int note)
 {
-    if (pressedNote_ == note)
-    {
-        pressedNote_ = -1;
-        repaint();
-    }
+    if (note < 0 || note > 127) return;
+    held_[static_cast<size_t>(note)].store(false);
+    repaint();
 }
 
 void PianoKeyboard::setShowSplit(bool show)
@@ -1676,7 +1673,13 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
       samplePanel_(proc.getParameters(), proc),
       performancePanel_(proc.getParameters()),
       rhythmPanel_(proc),
-      keyboard_(proc)
+      keyboard_(proc),
+      shortcutsOverlay_([] {
+          std::vector<ShortcutsOverlay::Row> rows;
+          for (const auto& s : shortcuts())
+              if (*s.keys != 0) rows.push_back({s.section, s.keys, s.what});
+          return rows;
+      }(), keyToNote)
 {
     addAndMakeVisible(content_);
 
@@ -1761,6 +1764,14 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         showUndoFeedback("Redo");
     };
     content_.addAndMakeVisible(redoButton_);
+
+    shortcutsButton_.setButtonText("?");
+    shortcutsButton_.setTitle("Keyboard shortcuts");
+    shortcutsButton_.setTooltip("Show what the computer keyboard does");
+    shortcutsButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
+    shortcutsButton_.setColour(juce::TextButton::textColourOffId, SynthColors::neonYellow());
+    shortcutsButton_.onClick = [this] { shortcutsOverlay_.setVisible(true); shortcutsOverlay_.toFront(false); };
+    content_.addAndMakeVisible(shortcutsButton_);
 
     // Undo feedback label
     undoFeedbackLabel_.setText("", juce::dontSendNotification);
@@ -1877,6 +1888,24 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     // Overlays (initially hidden)
     content_.addChildComponent(presetBrowser_);
     content_.addChildComponent(splitOverlay_);
+    content_.addChildComponent(shortcutsOverlay_);
+
+    // The keyboard stays with the window: a button, menu or knob that was
+    // clicked must not take the arrow keys or Return. The browser and text
+    // boxes still take it, and give it back when they close.
+    setWantsKeyboardFocus(true);
+    content_.setWantsKeyboardFocus(true);
+    std::function<void(juce::Component&)> leaveFocus = [&](juce::Component& parent) {
+        for (auto* child : parent.getChildren())
+        {
+            if (child == &presetBrowser_) continue;
+            if (dynamic_cast<juce::Button*>(child) || dynamic_cast<juce::ComboBox*>(child) || dynamic_cast<juce::Slider*>(child))
+                child->setMouseClickGrabsKeyboardFocus(false);
+            leaveFocus(*child);
+        }
+    };
+    leaveFocus(content_);
+    content_.addMouseListener(this, true);
 
     splitOverlay_.onSplitChanged = [this](int note)
     {
@@ -1897,7 +1926,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     };
 
     performancePanel_.onChooseSecondSound = [this] { showPresetBrowser(true); };
-    performancePanel_.onSwapSounds = [this] { processor_.swapSounds(); showCurrentPatch(); };
+    performancePanel_.onSwapSounds = [this] { swapSounds(); };
     performancePanel_.onClearSecondSound = [this] { processor_.clearSecondSound(); };
 
     dbeamPanel_.onValueChanged = [this](float value)
@@ -2113,6 +2142,17 @@ void OpenSynthEditor::timerCallback()
     if (!buffer.empty())
         scope_.pushBuffer(buffer, 2);
 
+    // A key can go up while another window has the keyboard.
+    if (!heldKeys_.empty()) releaseKeys(!hasKeyboardFocus(true));
+    // The app can be played as soon as its window has the keyboard. In a host
+    // the keyboard is the host's until the window is clicked.
+    if (!tookFocus_ && juce::JUCEApplicationBase::isStandaloneApp() && isShowing())
+        if (auto* peer = getPeer(); peer != nullptr && peer->isFocused())
+        {
+            content_.grabKeyboardFocus();
+            tookFocus_ = content_.hasKeyboardFocus(false);
+        }
+
     // Update undo/redo button states
     undoButton_.setEnabled(processor_.getUndoManager().canUndo());
     redoButton_.setEnabled(processor_.getUndoManager().canRedo());
@@ -2302,11 +2342,12 @@ void OpenSynthEditor::resized()
 
     // Header
     auto header = b.removeFromTop(40);
+    shortcutsButton_.setBounds(header.removeFromRight(32).reduced(2, 0));
     undoButton_.setBounds(header.removeFromRight(56).reduced(2, 0));
     redoButton_.setBounds(header.removeFromRight(56).reduced(2, 0));
-    presetButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
-    setlistButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
-    recordButton_.setBounds(header.removeFromRight(72).reduced(2, 0));
+    presetButton_.setBounds(header.removeFromRight(72).reduced(2, 0));
+    setlistButton_.setBounds(header.removeFromRight(72).reduced(2, 0));
+    recordButton_.setBounds(header.removeFromRight(64).reduced(2, 0));
     titleLabel_.setBounds(header.removeFromLeft(254));
     favorites_.setBounds(header.removeFromLeft(270));
     engineLabel_.setBounds(header.removeFromLeft(104).reduced(4, 8));
@@ -2349,6 +2390,7 @@ void OpenSynthEditor::resized()
     const auto all = content_.getLocalBounds();
     presetBrowser_.setBounds(all);
     setlistOverlay_.setBounds(all);
+    shortcutsOverlay_.setBounds(all);
     splitOverlay_.setBounds(keyboard_.getBounds());
     undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 40));
 }
@@ -3367,18 +3409,8 @@ RhythmPanel::RhythmPanel(OpenSynthProcessor& processor)
         b.onClick = std::move(action);
         addAndMakeVisible(b);
     };
-    button(playButton_, "Play", "Start or stop the rhythm. It follows the host while the host plays.", [this] {
-        // On but silent means it waits for the host: start it on its own.
-        if (value("rhythmOn") != 0 && !processor_.getRhythmMachine().isRunning())
-            processor_.getRhythmMachine().startNow();
-        else
-            set("rhythmOn", value("rhythmOn") != 0 ? 0.0f : 1.0f);
-        timerCallback();
-    });
-    button(variationButton_, "A", "Variation A or B, from the next bar", [this] {
-        set("rhythmVariation", value("rhythmVariation") != 0 ? 0.0f : 1.0f);
-        timerCallback();
-    });
+    button(playButton_, "Play", "Start or stop the rhythm. It follows the host while the host plays.", [this] { togglePlay(); });
+    button(variationButton_, "A", "Variation A or B, from the next bar", [this] { toggleVariation(); });
     button(fillButton_, "Fill", "Play a fill up to the next bar", [this] { processor_.getRhythmMachine().requestFill(); });
 
     const auto box = [this](juce::ComboBox& b, const char* title, const char* id) {
@@ -3442,6 +3474,22 @@ RhythmPanel::RhythmPanel(OpenSynthProcessor& processor)
 int RhythmPanel::value(const char* id) const
 {
     return juce::roundToInt(processor_.getParameters().getRawParameterValue(id)->load());
+}
+
+void RhythmPanel::togglePlay()
+{
+    // On but silent means it waits for the host: start it on its own.
+    if (value("rhythmOn") != 0 && !processor_.getRhythmMachine().isRunning())
+        processor_.getRhythmMachine().startNow();
+    else
+        set("rhythmOn", value("rhythmOn") != 0 ? 0.0f : 1.0f);
+    timerCallback();
+}
+
+void RhythmPanel::toggleVariation()
+{
+    set("rhythmVariation", value("rhythmVariation") != 0 ? 0.0f : 1.0f);
+    timerCallback();
 }
 
 void RhythmPanel::set(const char* id, float plainValue)
@@ -3645,189 +3693,327 @@ void PerformancePanel::resized()
     transposeSlider_.setBounds(r);
 }
 
-bool OpenSynthEditor::keyPressed(const juce::KeyPress& key)
+// Plain keys belong to the notes; other shortcuts use Shift, because hosts keep
+// Ctrl for themselves (Ctrl+S must still save the project).
+const std::vector<OpenSynthEditor::Shortcut>& OpenSynthEditor::shortcuts()
 {
-    // Undo/Redo
-    auto mods = juce::ModifierKeys::getCurrentModifiers();
-    if (mods.isCtrlDown() && key.getKeyCode() == 'z' && !mods.isShiftDown())
-    {
-        processor_.getUndoManager().undo();
-        return true;
-    }
-    if (mods.isCtrlDown() && (key.getKeyCode() == 'y' || (key.getKeyCode() == 'z' && mods.isShiftDown())))
-    {
-        processor_.getUndoManager().redo();
-        return true;
-    }
+#if JUCE_MAC
+#define OPENSYNTH_COMMAND "Cmd"
+#else
+#define OPENSYNTH_COMMAND "Ctrl"
+#endif
+    using E = OpenSynthEditor;
+    using With = Shortcut::With;
+    using Key = juce::KeyPress;
+    static const std::vector<Shortcut> table = [] {
+        std::vector<Shortcut> t{
+            {'[', With::Nothing, true, "Playing", "[  ]", "Octave down, up", [](E& e) { e.shiftOctave(-1); }},
+            {']', With::Nothing, true, "Playing", "", "", [](E& e) { e.shiftOctave(1); }},
+            {'-', With::Nothing, true, "Playing", "-  =", "Play softer, harder", [](E& e) { e.changeVelocity(-0.1f); }},
+            {'=', With::Nothing, true, "Playing", "", "", [](E& e) { e.changeVelocity(0.1f); }},
+            {'a', With::Nothing, false, "Playing", "A", "Arpeggiator", [](E& e) { e.toggleParameter("arpEnabled", "Arpeggiator"); }},
+            {Key::escapeKey, With::Nothing, false, "Playing", "Esc", "Stop all notes, or close a page",
+             [](E& e) { if (!e.closeOverlays()) e.panic(); }},
 
-    // Preset navigation: Up/Down arrows
-    if (key == juce::KeyPress::upKey)
-    {
-        if (kNumFullPresets > 0) {
-            currentPresetIndex_--;
-            if (currentPresetIndex_ < 0)
-                currentPresetIndex_ = kNumFullPresets - 1;
-            loadPresetByIndex(currentPresetIndex_);
-        }
-        return true;
-    }
-    if (key == juce::KeyPress::downKey)
-    {
-        if (kNumFullPresets > 0) {
-            currentPresetIndex_++;
-            if (currentPresetIndex_ >= kNumFullPresets)
-                currentPresetIndex_ = 0;
-            loadPresetByIndex(currentPresetIndex_);
-        }
-        return true;
-    }
+            {Key::spaceKey, With::Shift, false, "Rhythm and recording", "Space", "Start or stop the rhythm (in a DAW: Shift + Space)",
+             [](E& e) { e.rhythmPanel_.togglePlay(); }},
+            {'f', With::Nothing, false, "Rhythm and recording", "F", "Fill", [](E& e) { e.processor_.getRhythmMachine().requestFill(); }},
+            {'v', With::Shift, false, "Rhythm and recording", "Shift + V", "Variation A or B", [](E& e) { e.rhythmPanel_.toggleVariation(); }},
+            {'r', With::Shift, false, "Rhythm and recording", "Shift + R", "Start or stop recording", [](E& e) { e.toggleRecording(); }},
 
-    // Space = toggle arpeggiator
-    if (key == juce::KeyPress::spaceKey)
-    {
-        auto* param = processor_.getParameters().getParameter("arpEnabled");
-        if (param != nullptr)
-        {
-            bool newVal = !param->getValue();
-            param->beginChangeGesture();
-            param->setValueNotifyingHost(newVal ? 1.0f : 0.0f);
-            param->endChangeGesture();
-        }
-        return true;
-    }
+            {Key::upKey, With::Nothing, true, "Sounds", "Up  Down", "Previous, next preset", [](E& e) { e.stepPreset(-1); }},
+            {Key::downKey, With::Nothing, true, "Sounds", "", "", [](E& e) { e.stepPreset(1); }},
+            {Key::F1Key, With::Nothing, false, "Sounds", "F1 to F8", "Favorites 1 to 8", [](E& e) { e.loadFavoritePreset(0); }},
+            {'p', With::Shift, false, "Sounds", "Shift + P", "Preset browser", [](E& e) { e.showPresetBrowser(); }},
+            {'w', With::Shift, false, "Sounds", "Shift + W", "Save as a user preset", [](E& e) { e.saveCurrentPreset(); }},
+            {'l', With::Shift, false, "Sounds", "Shift + L", "Setlist", [](E& e) { e.showSetlistMode(); }},
 
-    // Ctrl+Z = undo
-    if (key == juce::KeyPress('z', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        processor_.getUndoManager().undo();
-        showUndoFeedback("Undo");
-        return true;
-    }
+            {'s', With::Shift, false, "Two sounds", "Shift + S", "Split", [](E& e) { e.toggleParameter("perfSplitEnabled", "Split"); }},
+            {'d', With::Shift, false, "Two sounds", "Shift + D", "Dual", [](E& e) { e.toggleParameter("perfLayerEnabled", "Dual"); }},
+            {'c', With::Shift, false, "Two sounds", "Shift + C", "Choose Sound 2", [](E& e) { e.showPresetBrowser(true); }},
+            {'x', With::Shift, false, "Two sounds", "Shift + X", "Swap the two sounds", [](E& e) { e.swapSounds(); }},
 
-    // Ctrl+Y = redo
-    if (key == juce::KeyPress('y', juce::ModifierKeys::ctrlModifier, 0))
-    {
-        processor_.getUndoManager().redo();
-        showUndoFeedback("Redo");
-        return true;
-    }
-
-    // Ctrl+Shift+Z = redo (alternative)
-    if (key == juce::KeyPress('z', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0))
-    {
-        processor_.getUndoManager().redo();
-        showUndoFeedback("Redo");
-        return true;
-    }
-
-    // 1-8 = favorite presets
-    int favKey = key.getTextCharacter();
-    if (favKey >= '1' && favKey <= '8')
-    {
-        loadFavoritePreset(favKey - '1');
-        return true;
-    }
-
-    // P = open preset browser
-    if (favKey == 'p' || favKey == 'P')
-    {
-        showPresetBrowser();
-        return true;
-    }
-
-    // M = toggle master mute (set master volume to 0 / restore)
-    if (favKey == 'm' || favKey == 'M')
-    {
-        auto* param = processor_.getParameters().getParameter("masterVolume");
-        if (param != nullptr)
-        {
-            static float lastVolume = 0.8f;
-            float current = param->getValue();
-            if (current > 0.01f)
-            {
-                lastVolume = current;
-                param->beginChangeGesture();
-                param->setValueNotifyingHost(0.0f);
-                param->endChangeGesture();
-            }
-            else
-            {
-                param->beginChangeGesture();
-                param->setValueNotifyingHost(lastVolume);
-                param->endChangeGesture();
-            }
-        }
-        return true;
-    }
-
-    // Computer keyboard as piano
-    int note = keyToNote(favKey);
-    if (note >= 0)
-    {
-        if (heldKeys_.insert(favKey).second) // was not already held
-        {
-            processor_.injectMidiMessage(juce::MidiMessage::noteOn(1, note, 0.9f));
-            keyboard_.setKeyPressed(note);
-        }
-        return true;
-    }
-
-    return false;
+            {'m', With::Shift, false, "General", "Shift + M", "Mute", [](E& e) { e.toggleMute(); }},
+            {'z', With::Command, true, "General", OPENSYNTH_COMMAND " + Z", "Undo", [](E& e) { e.undoButton_.onClick(); }},
+            {'z', With::CommandShift, true, "General", OPENSYNTH_COMMAND " + Shift + Z", "Redo", [](E& e) { e.redoButton_.onClick(); }},
+            {'y', With::Command, true, "General", "", "", [](E& e) { e.redoButton_.onClick(); }},
+            {'?', With::Shift, false, "General", "?", "This page",
+             [](E& e) { if (!e.shortcutsOverlay_.isVisible()) e.shortcutsButton_.onClick(); else e.closeOverlays(); }},
+        };
+        for (int i = 1; i < 8; ++i)
+            t.push_back({Key::F1Key + i, With::Nothing, false, "Sounds", "", "", [i](E& e) { e.loadFavoritePreset(i); }});
+        return t;
+    }();
+    return table;
+#undef OPENSYNTH_COMMAND
 }
 
-bool OpenSynthEditor::keyStateChanged(bool isKeyDown)
+bool OpenSynthEditor::keyPressed(const juce::KeyPress& key)
 {
-    juce::ignoreUnused(isKeyDown);
+    const auto mods = key.getModifiers();
+    const bool command = mods.isCommandDown();
+    if (mods.isAltDown() || (mods.isCtrlDown() && !command)) return false;
 
-    // Check which held keys have been released
-    std::vector<int> released;
-    for (int keyCode : heldKeys_)
+    // With Ctrl the text is a control character. Without it the text is right
+    // on every layout, and lower case makes Caps Lock harmless.
+    const bool isText = !command && key.getTextCharacter() > ' ';
+    int code = isText ? static_cast<int>(key.getTextCharacter()) : key.getKeyCode();
+    if (code < 256) code = static_cast<int>(juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(code)));
+
+    bool shift = mods.isShiftDown();
+    if (code == '?') shift = true; // some layouts have it without Shift
+    // Space alone belongs to the transport in a host.
+    if (code == juce::KeyPress::spaceKey && !command)
     {
-        if (!juce::KeyPress::isKeyCurrentlyDown(keyCode))
-        {
-            int note = keyToNote(keyCode);
-            if (note >= 0)
-            {
-                processor_.injectMidiMessage(juce::MidiMessage::noteOff(1, note, 0.0f));
-                keyboard_.setKeyReleased(note);
-            }
-            released.push_back(keyCode);
-        }
+        const auto wrapper = processor_.wrapperType;
+        if (!shift && wrapper != juce::AudioProcessor::wrapperType_Standalone && wrapper != juce::AudioProcessor::wrapperType_Undefined)
+            return false;
+        shift = true;
     }
-    for (int keyCode : released)
-        heldKeys_.erase(keyCode);
+
+    const auto with = command ? (shift ? Shortcut::With::CommandShift : Shortcut::With::Command)
+                              : (shift ? Shortcut::With::Shift : Shortcut::With::Nothing);
+    for (const auto& shortcut : shortcuts())
+    {
+        if (shortcut.key != code || shortcut.with != with) continue;
+        if (shortcut.repeats || heldKeys_.emplace(code, -1).second)
+            shortcut.action(*this);
+        return true;
+    }
+
+    if (with != Shortcut::With::Nothing || !isText) return false;
+    const int key0 = keyToNote(code);
+    if (key0 < 0) return false;
+    if (heldKeys_.count(code) == 0)
+    {
+        const int note = key0 + 12 * keyOctave_;
+        heldKeys_[code] = note;
+        processor_.injectMidiMessage(juce::MidiMessage::noteOn(1, note, keyVelocity_));
+        keyboard_.setKeyPressed(note);
+    }
+    return true;
+}
+
+bool OpenSynthEditor::keyStateChanged(bool)
+{
+    releaseKeys(false);
     return false; // allow other handlers
 }
 
-int OpenSynthEditor::keyToNote(int keyCode)
+// Ends the notes of the keys that went up, or of all keys.
+void OpenSynthEditor::releaseKeys(bool all)
 {
-    switch (keyCode)
+    for (auto it = heldKeys_.begin(); it != heldKeys_.end();)
     {
-        case 'z': return 48;
-        case 's': return 49;
-        case 'x': return 50;
-        case 'd': return 51;
-        case 'c': return 52;
-        case 'v': return 53;
-        case 'g': return 54;
-        case 'b': return 55;
-        case 'h': return 56;
-        case 'n': return 57;
-        case 'j': return 58;
-        case 'm': return 59;
-        case 'q': return 60;
-        case '2': return 61;
-        case 'w': return 62;
-        case '3': return 63;
-        case 'e': return 64;
-        case 'r': return 65;
-        case '5': return 66;
-        case 't': return 67;
-        case '6': return 68;
-        case 'y': return 69;
-        case '7': return 70;
-        case 'u': return 71;
-        default:  return -1;
+        if (!all && juce::KeyPress::isKeyCurrentlyDown(it->first)) { ++it; continue; }
+        const int note = it->second;
+        it = heldKeys_.erase(it);
+        // Q and the comma play the same note: it lasts until both are up.
+        const bool stillHeld = std::any_of(heldKeys_.begin(), heldKeys_.end(), [note](const auto& k) { return k.second == note; });
+        if (note < 0 || stillHeld) continue;
+        processor_.injectMidiMessage(juce::MidiMessage::noteOff(1, note, 0.0f));
+        keyboard_.setKeyReleased(note);
+    }
+}
+
+void OpenSynthEditor::mouseDown(const juce::MouseEvent& e)
+{
+    // A click anywhere on the panels brings the keyboard to the window.
+    if (presetBrowser_.isVisible() || dynamic_cast<juce::TextEditor*>(e.originalComponent) != nullptr) return;
+    if (!content_.hasKeyboardFocus(false)) content_.grabKeyboardFocus();
+}
+
+void OpenSynthEditor::panic()
+{
+    releaseKeys(true);
+    for (int channel = 1; channel <= 16; ++channel)
+    {
+        processor_.injectMidiMessage(juce::MidiMessage::allNotesOff(channel));
+        processor_.injectMidiMessage(juce::MidiMessage::allSoundOff(channel));
+    }
+    for (int note = 0; note < 128; ++note) keyboard_.setKeyReleased(note);
+    showUndoFeedback("All notes off");
+}
+
+void OpenSynthEditor::toggleParameter(const char* id, const juce::String& name)
+{
+    auto* param = processor_.getParameters().getParameter(id);
+    if (param == nullptr) return;
+    const bool on = param->getValue() < 0.5f;
+    param->beginChangeGesture();
+    param->setValueNotifyingHost(on ? 1.0f : 0.0f);
+    param->endChangeGesture();
+    showUndoFeedback(name + (on ? " on" : " off"));
+}
+
+void OpenSynthEditor::toggleMute()
+{
+    auto* param = processor_.getParameters().getParameter("masterVolume");
+    if (param == nullptr) return;
+    const float now = param->getValue();
+    const bool mute = now > 0.0f;
+    if (mute) volumeBeforeMute_ = now;
+    param->beginChangeGesture();
+    param->setValueNotifyingHost(mute ? 0.0f : volumeBeforeMute_ > 0.0f ? volumeBeforeMute_ : param->getDefaultValue());
+    param->endChangeGesture();
+    showUndoFeedback(mute ? "Muted" : "Sound on");
+}
+
+void OpenSynthEditor::stepPreset(int by)
+{
+    if (kNumFullPresets > 0)
+        loadPresetByIndex((currentPresetIndex_ + by + kNumFullPresets) % kNumFullPresets);
+}
+
+void OpenSynthEditor::shiftOctave(int by)
+{
+    keyOctave_ = juce::jlimit(-3, 3, keyOctave_ + by);
+    showUndoFeedback("Z plays " + juce::MidiMessage::getMidiNoteName(keyToNote('z') + 12 * keyOctave_, true, true, 4));
+}
+
+void OpenSynthEditor::changeVelocity(float by)
+{
+    keyVelocity_ = juce::jlimit(0.1f, 1.0f, keyVelocity_ + by);
+    showUndoFeedback("Velocity " + juce::String(juce::roundToInt(keyVelocity_ * 100.0f)) + "%");
+}
+
+void OpenSynthEditor::swapSounds()
+{
+    if (!processor_.hasSecondSound())
+    {
+        showUndoFeedback("Choose Sound 2 first");
+        return;
+    }
+    processor_.swapSounds();
+    showCurrentPatch();
+}
+
+bool OpenSynthEditor::closeOverlays()
+{
+    bool wasOpen = false;
+    for (juce::Component* page : std::initializer_list<juce::Component*>{&shortcutsOverlay_, &setlistOverlay_, &presetBrowser_})
+    {
+        wasOpen = wasOpen || page->isVisible();
+        page->setVisible(false);
+    }
+    return wasOpen;
+}
+
+// Two rows of piano keys: Z to / from C3, and Q to P from C4.
+int OpenSynthEditor::keyToNote(int key)
+{
+    static const juce::String lower("zsxdcvgbhnjm,l.;/"), upper("q2w3er5t6y7ui9o0p");
+    if (key <= 0 || key > 127) return -1;
+    if (const int i = lower.indexOfChar(static_cast<juce::juce_wchar>(key)); i >= 0) return 48 + i;
+    if (const int i = upper.indexOfChar(static_cast<juce::juce_wchar>(key)); i >= 0) return 60 + i;
+    return -1;
+}
+
+// ── ShortcutsOverlay ────────────────────────────────────────────────────────
+
+ShortcutsOverlay::ShortcutsOverlay(std::vector<Row> rows, std::function<int(int)> keyToNote)
+    : rows_(std::move(rows))
+{
+    setOpaque(true);
+    // the lower row first, so that a key of both rows reads ", Q"
+    for (const char* row : {"zsxdcvgbhnjm,l.;/", "q2w3er5t6y7ui9o0p"})
+        for (; *row != 0; ++row)
+            if (const int note = keyToNote(*row); note >= 0)
+            {
+                auto& text = noteKeys_[note];
+                text << (text.isEmpty() ? "" : "\n") << juce::String::charToString(static_cast<juce::juce_wchar>(*row)).toUpperCase();
+            }
+
+    titleLabel_.setText("KEYBOARD", juce::dontSendNotification);
+    titleLabel_.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
+    titleLabel_.setColour(juce::Label::textColourId, SynthColors::cyan());
+    addAndMakeVisible(titleLabel_);
+    closeButton_.setButtonText("X");
+    closeButton_.setTitle("Close");
+    closeButton_.setColour(juce::TextButton::buttonColourId, SynthColors::danger());
+    closeButton_.onClick = [this] { setVisible(false); };
+    addAndMakeVisible(closeButton_);
+}
+
+void ShortcutsOverlay::resized()
+{
+    titleLabel_.setBounds(getLocalBounds().reduced(40, 20).removeFromTop(30).withTrimmedRight(40));
+    closeButton_.setBounds(getWidth() - 50, 20, 30, 30);
+}
+
+void ShortcutsOverlay::paintPiano(juce::Graphics& g, juce::Rectangle<float> area) const
+{
+    const auto isBlack = [](int note) { return juce::MidiMessage::isMidiNoteBlack(note); };
+    int whites = 0;
+    for (const auto& [note, text] : noteKeys_) whites += isBlack(note) ? 0 : 1;
+    if (whites == 0) return;
+    const float width = area.getWidth() / static_cast<float>(whites);
+    g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
+    for (const bool black : {false, true})
+    {
+        float x = area.getX();
+        for (const auto& [note, text] : noteKeys_)
+        {
+            const auto key = isBlack(note) ? juce::Rectangle<float>(x - width * 0.31f, area.getY(), width * 0.62f, area.getHeight() * 0.6f)
+                                           : juce::Rectangle<float>(x, area.getY(), width, area.getHeight());
+            if (!isBlack(note)) x += width;
+            if (isBlack(note) != black) continue;
+            g.setColour(black ? juce::Colour(0xFF1a1a1a) : juce::Colours::white);
+            g.fillRect(key);
+            g.setColour(SynthColors::surface());
+            g.drawRect(key, 1.0f);
+            g.setColour(black ? SynthColors::neonYellow() : juce::Colour(0xFF1a1a1a));
+            g.drawFittedText(text, key.reduced(2.0f, 8.0f).removeFromBottom(46.0f).toNearestInt(), juce::Justification::centredBottom, 2);
+            if (!black && note % 12 == 0)
+            {
+                g.setColour(SynthColors::hotPink());
+                g.drawText(juce::MidiMessage::getMidiNoteName(note, true, true, 4), key.withTrimmedTop(area.getHeight() * 0.62f).withHeight(18.0f), juce::Justification::centred);
+            }
+        }
+    }
+}
+
+void ShortcutsOverlay::paint(juce::Graphics& g)
+{
+    g.fillAll(SynthColors::background());
+    auto area = getLocalBounds().reduced(40, 20).toFloat();
+    area.removeFromTop(48.0f);
+    paintPiano(g, area.removeFromTop(210.0f));
+    area.removeFromTop(28.0f);
+
+    // Sections flow into three columns.
+    const float gap = 36.0f, columnWidth = (area.getWidth() - 2.0f * gap) / 3.0f, rowHeight = 30.0f;
+    juce::String section;
+    float x = area.getX(), y = area.getY();
+    for (size_t i = 0; i < rows_.size(); ++i)
+    {
+        const auto& row = rows_[i];
+        if (row.section != section)
+        {
+            section = row.section;
+            const auto count = std::count_if(rows_.begin(), rows_.end(), [&](const Row& r) { return r.section == section; });
+            if (y > area.getY())
+            {
+                y += 18.0f;
+                if (y + rowHeight * static_cast<float>(count + 1) > area.getBottom())
+                {
+                    x += columnWidth + gap;
+                    y = area.getY();
+                }
+            }
+            g.setColour(SynthColors::hotPink());
+            g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+            g.drawText(section, juce::Rectangle<float>(x, y, columnWidth, rowHeight), juce::Justification::centredLeft);
+            y += rowHeight;
+        }
+        auto line = juce::Rectangle<float>(x, y, columnWidth, rowHeight);
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        g.setColour(SynthColors::neonYellow());
+        g.drawText(row.keys, line.removeFromLeft(118.0f), juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(14.0f)));
+        g.setColour(SynthColors::text());
+        g.drawFittedText(row.what, line.toNearestInt(), juce::Justification::centredLeft, 2);
+        y += rowHeight;
     }
 }
 

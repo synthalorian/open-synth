@@ -64,7 +64,37 @@ Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for 
 - **Setlist mode** — chain presets for live performance
 - **MIDI learn** on all parameters
 - **Recording** to WAV and MIDI files
+- **Computer keyboard** — play and control it without a mouse; press `?` for the map
 - **CPU load meter** and oscilloscope
+
+## Keyboard
+
+Press `?` in the window, or the `?` button, for the same map on a drawn piano.
+
+| Keys | |
+|---|---|
+| `Z` to `/`, with `S D G H J L ;` | Notes C3 to E4 |
+| `Q` to `P`, with `2 3 5 6 7 9 0` | Notes C4 to E5 |
+| `[` `]` | Octave down, up |
+| `-` `=` | Play softer, harder |
+| `A` | Arpeggiator |
+| `Esc` | Stop all notes, or close a page |
+| `Space` | Start or stop the rhythm (in a DAW: `Shift`+`Space`) |
+| `F` | Fill |
+| `Shift`+`V` | Rhythm variation A or B |
+| `Shift`+`R` | Start or stop recording |
+| `Up` `Down` | Previous, next preset |
+| `F1` to `F8` | Favorites 1 to 8 |
+| `Shift`+`P` | Preset browser |
+| `Shift`+`W` | Save as a user preset |
+| `Shift`+`L` | Setlist |
+| `Shift`+`S`, `Shift`+`D` | Split, Dual |
+| `Shift`+`C` | Choose Sound 2 |
+| `Shift`+`X` | Swap the two sounds |
+| `Shift`+`M` | Mute |
+| `Ctrl`+`Z`, `Ctrl`+`Shift`+`Z` | Undo, redo (`Cmd` on macOS) |
+
+The notes follow the letters, so on a keyboard that is not QWERTY some of them sit elsewhere. In a DAW, click the plugin window first; some hosts keep keys for themselves.
 
 ## Demo
 
