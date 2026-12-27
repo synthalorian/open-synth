@@ -1767,7 +1767,10 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     undoFeedbackLabel_.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
     undoFeedbackLabel_.setColour(juce::Label::textColourId, SynthColors::neonYellow());
     undoFeedbackLabel_.setJustificationType(juce::Justification::centred);
-    content_.addAndMakeVisible(undoFeedbackLabel_);
+    undoFeedbackLabel_.setColour(juce::Label::backgroundColourId, SynthColors::surface());
+    undoFeedbackLabel_.setColour(juce::Label::outlineColourId, SynthColors::neonYellow());
+    undoFeedbackLabel_.setInterceptsMouseClicks(false, false);
+    content_.addChildComponent(undoFeedbackLabel_);
 
     // Setlist overlay
     setlistOverlay_.onSlotSelected = [this](int slotIndex) {
@@ -2123,7 +2126,7 @@ void OpenSynthEditor::timerCallback()
     {
         undoFeedbackCounter_--;
         if (undoFeedbackCounter_ <= 0)
-            undoFeedbackLabel_.setText("", juce::dontSendNotification);
+            undoFeedbackLabel_.setVisible(false);
     }
 }
 
@@ -2261,6 +2264,8 @@ void OpenSynthEditor::toggleRecording()
 void OpenSynthEditor::showUndoFeedback(const juce::String& text)
 {
     undoFeedbackLabel_.setText(text, juce::dontSendNotification);
+    undoFeedbackLabel_.setVisible(true);
+    undoFeedbackLabel_.toFront(false);
     undoFeedbackCounter_ = 30; // ~3 seconds at 10Hz timer
 }
 
@@ -2345,7 +2350,7 @@ void OpenSynthEditor::resized()
     presetBrowser_.setBounds(all);
     setlistOverlay_.setBounds(all);
     splitOverlay_.setBounds(keyboard_.getBounds());
-    undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 60));
+    undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 40));
 }
 
 // ── D-Beam Panel ────────────────────────────────────────────────────────────

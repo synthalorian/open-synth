@@ -12,6 +12,7 @@ All notable changes to Open Synth are documented here.
 - `two_sounds_test`, `recording_test` and `rhythm_test`.
 
 ### Fixed
+- Messages such as "Preset Saved" and "Undo" are visible. They were drawn behind the panels.
 - The help texts of buttons are shown when the mouse rests on them.
 - The drum kit plays every tom, the open high conga and the shaker, uses the level each kit sets per drum, and closes an open hi-hat without a click.
 

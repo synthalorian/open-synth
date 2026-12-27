@@ -46,8 +46,8 @@ public:
     RhythmMachine();
     void prepare(double sampleRate);
 
-    // Audio thread. Adds the drums to the buffers.
-    void process(float* left, float* right, int numSamples, const Settings& settings, const Host& host);
+    // Audio thread. Adds the drums to the buffers; returns whether there were any.
+    bool process(float* left, float* right, int numSamples, const Settings& settings, const Host& host);
 
     // Any thread: play a fill now, up to the next bar.
     void requestFill() { fillRequested_.store(true, std::memory_order_release); }
@@ -80,7 +80,7 @@ private:
     std::atomic<bool> fillRequested_{false}, wait_{false}, start_{false}, running_{false}, filling_{false};
     std::atomic<int> beat_{0};
 
-    void renderKit(float* left, float* right, int from, int to);
+    bool renderKit(float* left, float* right, int from, int to);
     void goTo(double beat);
     void playStep(const Settings& settings);
     double timeOf(int64_t step) const;

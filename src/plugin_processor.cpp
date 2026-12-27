@@ -585,6 +585,20 @@ std::vector<float> OpenSynthProcessor::getScopeBuffer() const
     return std::vector<float>(scopeBuffer_.begin(), scopeBuffer_.begin() + scopeFrames_ * 2);
 }
 
+// Leaves everything below 0.7 as it is and rounds off what is above, so that
+// sounds and drums together never clip hard.
+static void softCeiling(juce::AudioBuffer<float>& buffer)
+{
+    constexpr float knee = 0.7f, room = 1.0f - knee;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* data = buffer.getWritePointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (const float level = std::abs(data[i]); level > knee)
+                data[i] = std::copysign(knee + room * std::tanh((level - knee) / room), data[i]);
+    }
+}
+
 void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -682,12 +696,24 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
+    // Output limiter. It belongs to one sound: the second has its own, so both
+    // sound as they do alone, and drums do not push them down.
+    if (limiterNeedsReset_.exchange(false, std::memory_order_acq_rel))
+        outputLimiter_.reset();
+    if (limiterEnabled_)
+    {
+        juce::dsp::AudioBlock<float> block(buffer);
+        juce::dsp::ProcessContextReplacing<float> context(block);
+        outputLimiter_.process(context);
+    }
+
     if (second != nullptr)
     {
         const int n = buffer.getNumSamples();
         secondBuffer_.setSize(2, n, false, false, true);
         secondBuffer_.clear();
         second->setNonRealtime(isNonRealtime());
+        second->limiterEnabled_ = limiterEnabled_;
         second->tempo_ = tempo_ > 0.0f ? tempo_ : params_->arpTempo->load(std::memory_order_relaxed);
         second->processBlock(secondBuffer_, secondMidi_);
         voices += second->getActiveVoiceCount();
@@ -711,18 +737,12 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         secondGain_ = secondGain;
     }
     if (!isSecond_)
-        addRhythm(buffer);
-    updateMeters(buffer, voices, cpu);
-
-    // Output limiter
-    if (limiterNeedsReset_.exchange(false, std::memory_order_acq_rel))
-        outputLimiter_.reset();
-    if (limiterEnabled_)
     {
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-        outputLimiter_.process(context);
+        const bool drums = addRhythm(buffer);
+        if (limiterEnabled_ && (drums || second != nullptr))
+            softCeiling(buffer);
     }
+    updateMeters(buffer, voices, cpu);
 
     // Push to waveform scope (lock-free, safe from audio thread)
     const juce::SpinLock::ScopedTryLockType waveformLock(waveformLock_);
@@ -792,9 +812,10 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     recorder_.process(buffer); // what is heard, so last
 }
 
-void OpenSynthProcessor::addRhythm(juce::AudioBuffer<float>& buffer)
+// Returns whether drums can be heard.
+bool OpenSynthProcessor::addRhythm(juce::AudioBuffer<float>& buffer)
 {
-    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0) return;
+    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0) return false;
     const auto& p = *params_;
     RhythmMachine::Settings s;
     s.on = *p.rhythmOn > 0.5f;
@@ -804,7 +825,7 @@ void OpenSynthProcessor::addRhythm(juce::AudioBuffer<float>& buffer)
     s.autoFill = static_cast<int>(*p.rhythmFillEvery);
     s.level = *p.rhythmLevel;
     s.tempo = *p.rhythmTempo;
-    rhythm_.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s, hostClock_);
+    return rhythm_.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s, hostClock_);
 }
 
 bool OpenSynthProcessor::startRecording(const juce::File& folder)

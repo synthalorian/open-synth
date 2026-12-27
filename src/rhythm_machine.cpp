@@ -265,8 +265,9 @@ void RhythmMachine::goTo(double beat)
     crashNext_ = false;
 }
 
-void RhythmMachine::renderKit(float* left, float* right, int from, int to)
+bool RhythmMachine::renderKit(float* left, float* right, int from, int to)
 {
+    bool sounded = false;
     while (from < to && !kit_->isSilent())
     {
         const int n = std::min(to - from, static_cast<int>(scratchLeft_.size()));
@@ -277,7 +278,9 @@ void RhythmMachine::renderKit(float* left, float* right, int from, int to)
             right[from + i] += kGain * scratchRight_[static_cast<size_t>(i)];
         }
         from += n;
+        sounded = true;
     }
+    return sounded;
 }
 
 void RhythmMachine::playStep(const Settings& settings)
@@ -333,7 +336,7 @@ void RhythmMachine::playStep(const Settings& settings)
     ++step_;
 }
 
-void RhythmMachine::process(float* left, float* right, int numSamples, const Settings& given, const Host& host)
+bool RhythmMachine::process(float* left, float* right, int numSamples, const Settings& given, const Host& host)
 {
     auto settings = given;
     settings.rhythm = std::clamp(settings.rhythm, 0, static_cast<int>(getRhythms().size()) - 1);
@@ -365,6 +368,7 @@ void RhythmMachine::process(float* left, float* right, int numSamples, const Set
     running_.store(runs, std::memory_order_relaxed);
 
     int done = 0;
+    bool sounded = false;
     if (runs)
     {
         const double beatsPerSample = std::clamp(follows ? host.bpm : static_cast<double>(settings.tempo), 20.0, 400.0) / 60.0 / sampleRate_;
@@ -394,7 +398,7 @@ void RhythmMachine::process(float* left, float* right, int numSamples, const Set
         {
             // A new rhythm can start with a step that is already due.
             const int at = static_cast<int>(std::max<int64_t>(due, done));
-            renderKit(left, right, done, at);
+            sounded |= renderKit(left, right, done, at);
             done = at;
             playStep(settings);
         }
@@ -406,7 +410,8 @@ void RhythmMachine::process(float* left, float* right, int numSamples, const Set
         wasHostPlaying_ = false;
         filling_.store(false, std::memory_order_relaxed);
     }
-    renderKit(left, right, done, numSamples);
+    sounded |= renderKit(left, right, done, numSamples);
+    return sounded;
 }
 
 } // namespace opensynth

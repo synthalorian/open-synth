@@ -180,6 +180,28 @@ int main()
         CHECK(!proc.hasSecondSound());
     }
 
+    // ── A loud chord on both sounds, with drums, does not clip ─────────
+    {
+        OpenSynthProcessor proc;
+        setUp(proc);
+        setParam(proc, "perfLayerEnabled", 1.0f);
+        setParam(proc, "rhythmOn", 1.0f);
+        proc.setPlayConfigDetails(0, 2, 48000.0, 256);
+        proc.prepareToPlay(48000.0, 256); // with the limiter, as it ships
+        float loudest = 0.0f;
+        for (int block = 0; block < 400; ++block)
+        {
+            juce::AudioBuffer<float> buffer(2, 256);
+            buffer.clear();
+            juce::MidiBuffer midi;
+            if (block == 0) for (int note : {48, 55, 60, 64, 67, 72}) midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+            proc.processBlock(buffer, midi);
+            loudest = std::max(loudest, buffer.getMagnitude(0, 256));
+        }
+        std::printf("six keys on both sounds with drums: peak %.3f\n", loudest);
+        CHECK(loudest > 0.5f && loudest < 0.9999f);
+    }
+
     // ── A held key is let go where it was pressed ──────────────────────
     {
         OpenSynthProcessor proc;

@@ -181,7 +181,7 @@ public:
 private:
     // The second sound is a processor without a window, driven by this one.
     struct SecondSoundTag {};
-    explicit OpenSynthProcessor(SecondSoundTag) : OpenSynthProcessor() { isSecond_ = true; limiterEnabled_ = false; }
+    explicit OpenSynthProcessor(SecondSoundTag) : OpenSynthProcessor() { isSecond_ = true; }
     bool isSecond_ = false;
     float tempo_ = 0.0f; // of the arpeggiator when it follows the rhythm or the first sound
     std::unique_ptr<OpenSynthProcessor> second_; // replaced under secondLock_
@@ -203,7 +203,7 @@ private:
     TakeRecorder recorder_;
     RhythmMachine rhythm_;
     RhythmMachine::Host hostClock_; // of this block
-    void addRhythm(juce::AudioBuffer<float>& buffer);
+    bool addRhythm(juce::AudioBuffer<float>& buffer);
 
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
