@@ -99,6 +99,7 @@ endif()
 set(OPENSYNTH_SOURCES
     src/plugin_processor.cpp
     src/classic_grid.cpp
+    src/take_recorder.cpp
     src/plugin_editor.cpp
     src/synth_engine_wrapper.cpp
     src/preset_data.cpp
@@ -527,6 +528,21 @@ target_compile_definitions(two_sounds_test PRIVATE
     JUCE_USE_CURL=0
 )
 
+# ── Recording to WAV and MIDI ───────────────────────────────────────────────
+add_executable(recording_test
+    tests/recording_test.cpp
+)
+target_include_directories(recording_test PRIVATE src dsp include)
+target_link_libraries(recording_test PRIVATE
+    OpenSynth
+    juce::juce_gui_basics
+    juce::juce_audio_processors
+)
+target_compile_definitions(recording_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
 # ── Plugin core (patch state, samples in the project, audio path) ───────────
 add_executable(patch_state_test
     tests/patch_state_test.cpp
@@ -646,7 +662,7 @@ target_link_libraries(pulse_width_test PRIVATE
 target_compile_definitions(pulse_width_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 enable_testing()
-foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test patch_state_test window_test modulation_test two_sounds_test)
+foreach(test_target IN ITEMS fx_tests mfx_coverage_test dsp_polish_test preset_browser_test user_preset_test pulse_width_test filter_wavetable_test engine_mode_test patch_state_test window_test modulation_test two_sounds_test recording_test)
     add_test(NAME ${test_target} COMMAND ${test_target})
     set_tests_properties(${test_target} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 180)

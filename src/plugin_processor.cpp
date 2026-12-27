@@ -322,6 +322,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createPa
 
 void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    if (recorder_.isRecording() && recorder_.sampleRate() != sampleRate)
+        recorder_.stop(); // a file has one sample rate; what was recorded is kept
     {
         const juce::SpinLock::ScopedLockType lock(modernLock_);
         synth_.prepare(sampleRate, samplesPerBlock);
@@ -576,6 +578,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
+    recorder_.addMidi(midiMessages);
+
     // With a second sound loaded, each key goes to the sounds it belongs to.
     const juce::SpinLock::ScopedTryLockType secondLock(secondLock_);
     OpenSynthProcessor* const second = secondLock.isLocked() ? second_.get() : nullptr;
@@ -743,6 +747,13 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             phraseSample.playing.store(false, std::memory_order_release);
         }
     }
+
+    recorder_.process(buffer); // what is heard, so last
+}
+
+bool OpenSynthProcessor::startRecording(const juce::File& folder)
+{
+    return recorder_.start(folder, preparedSampleRate_, *params_->arpTempo);
 }
 
 void OpenSynthProcessor::handleMidiCC(int ccNumber, float value)

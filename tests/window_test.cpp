@@ -15,6 +15,7 @@
 #include "fx_engine.h"
 #include "arpeggiator.h"
 #include "preset_data.h"
+#include "preset_library_full.h"
 #include "user_preset_manager.h"
 #include <atomic>
 #include <cstdio>
@@ -181,6 +182,9 @@ int main(int argc, char** argv)
             for (const char* id : {"fx1Type", "fx2Type", "fx3Type"})
                 if (auto* p = proc.getParameters().getParameter(id))
                     p->setValueNotifyingHost(p->convertTo0to1(4.0f));
+
+        if (png.isNotEmpty() && presetFile.isEmpty())
+            CHECK(proc.loadSecondFactoryPreset(1500));
 
         std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
         CHECK(editor != nullptr);
@@ -388,6 +392,36 @@ int main(int argc, char** argv)
                 if (auto* p = proc.getParameters().getParameter("fx1Type")) p->setValueNotifyingHost(0.1f + 0.15f * (float)i);
             });
             steps.push_back(closeWindow);
+        }
+        // Sound 2 is chosen in the browser, swapped and removed in the panel.
+        {
+            const auto press = [&editor](const char* name) {
+                auto* panel = findFirst<PerformancePanel>(*editor, [](PerformancePanel&) { return true; });
+                auto* button = panel == nullptr ? nullptr
+                             : findFirst<juce::TextButton>(*panel, [name](juce::TextButton& b) { return b.getButtonText() == name; });
+                CHECK(button != nullptr && button->isEnabled());
+                if (button != nullptr && button->onClick) button->onClick();
+            };
+            steps.push_back([&, press] {
+                openWindow();
+                CHECK(proc.loadFactoryPreset(10));
+                press("Choose...");
+                auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+                CHECK(browser != nullptr && browser->isVisible());
+                if (browser != nullptr) browser->onPresetSelected(1500);
+                CHECK(browser != nullptr && !browser->isVisible());
+                CHECK(proc.getSecondPatchInfo().name == kFullPresets[1500].name && proc.getPatchInfo().name == kFullPresets[10].name);
+            });
+            for (int i = 0; i < 4; ++i) steps.push_back([] {}); // the panel picks the name up from a timer
+            steps.push_back([&, press] {
+                press(kFullPresets[1500].name); // the button shows the sound, and opens the browser again
+                if (auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; })) browser->setVisible(false);
+                press("Swap");
+                CHECK(proc.getSecondPatchInfo().name == kFullPresets[10].name && proc.getPatchInfo().name == kFullPresets[1500].name);
+                press("X");
+                CHECK(!proc.hasSecondSound());
+                closeWindow();
+            });
         }
         // "Save Preset" is still open when the window goes away: Save must not touch it.
         // JUCE cannot make a dialog without a screen, and the Linux CI runner has none.

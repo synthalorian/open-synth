@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "classic_grid.h"
+#include "take_recorder.h"
 #include <array>
 
 namespace opensynth_classic220 { class SynthEngineWrapper; }
@@ -71,6 +72,14 @@ public:
     bool applyUserPreset(const UserPreset& preset);
     bool loadSampleFile(const juce::File& file);
     void clearSample();
+
+    // ── Recording ─────────────────────────────────────────────────────
+    // Records the output and the keys until stopped, with the window open or
+    // not. Message thread only.
+    bool startRecording(const juce::File& folder = TakeRecorder::defaultFolder());
+    TakeRecorder::Take stopRecording() { return recorder_.stop(); }
+    bool isRecording() const { return recorder_.isRecording(); }
+    double getRecordedSeconds() const { return recorder_.seconds(); }
 
     // ── Second sound (split and dual) ─────────────────────────────────
     // A complete sound of its own: engine, effects, samples, arpeggiator.
@@ -186,6 +195,8 @@ private:
     std::unique_ptr<juce::XmlElement> soundToXml();
     void soundFromXml(juce::XmlElement& xml);
     void keepPerformance(juce::XmlElement& sound) const;
+
+    TakeRecorder recorder_;
 
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
