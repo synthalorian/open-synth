@@ -19,6 +19,8 @@ struct UserPreset {
     juce::String sample;
     // Changes made in the zone editor, empty when there are none.
     juce::String zones;
+    // The second sound of a split or dual, empty when there is none.
+    juce::String second;
     // True when the preset should play on the classic engine.
     bool usesClassicEngine() const;
 

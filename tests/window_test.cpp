@@ -142,23 +142,6 @@ static const juce::Component* contentOf(const juce::AudioProcessorEditor& editor
     return nullptr;
 }
 
-// Run the message loop for a while, then carry on with the next step. The
-// loop can only be left once, so the steps are chained inside it.
-static void runSteps(std::vector<std::function<void()>> steps, int pauseMs)
-{
-    auto queue = std::make_shared<std::vector<std::function<void()>>>(std::move(steps));
-    auto next = std::make_shared<std::function<void(size_t)>>();
-    auto finished = std::make_shared<bool>(false);
-    *next = [queue, next, finished, pauseMs](size_t i) {
-        if (i >= queue->size()) { *finished = true; return; }
-        (*queue)[i]();
-        juce::Timer::callAfterDelay(pauseMs, [next, i] { (*next)(i + 1); });
-    };
-    juce::MessageManager::callAsync([next] { (*next)(0); });
-    CHECK(runMessagesUntil([finished] { return *finished; }, 60000)); // every step ran
-    *next = nullptr;
-}
-
 int main(int argc, char** argv)
 {
     auto home = juce::File::createTempFile("open-synth-window-test");
@@ -492,7 +475,7 @@ int main(int argc, char** argv)
             juce::PNGImageFormat format;
             CHECK(out.openedOk() && format.writeImageToStream(image, out));
         });
-        runSteps(std::move(steps), 60);
+        CHECK(runSteps(std::move(steps), 60));
         stop.store(true);
         audio.join();
     }
