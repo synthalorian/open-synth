@@ -4,10 +4,10 @@ All notable changes to Open Synth are documented here.
 
 ## [Unreleased]
 
-## [2.4.0] — not released yet
+## [2.4.0] — 2026-12-26
 
 ### Added
-- **The 2.2.0 sound for presets made with it**: user presets and projects without an engine mark, such as the Neon Noir, Deep Space Drift and Sunrise Drive packs, play on a frozen copy of the 2.2.0 engine and sound like their previews. Factory presets and new patches use the current engine; the header shows which one is playing. Presets with a sample layer always use the current engine. See `docs/PACK_SOUND_LOCK.md`.
+- **The 2.2.0 sound for presets made with it**: user presets and projects without an engine mark, such as the Neon Noir, Deep Space Drift and Sunrise Drive packs, play on a frozen copy of the 2.2.0 engine and sound like their previews at every buffer size. Factory presets and new patches use the current engine; the header shows which one is playing. Presets with a sample layer always use the current engine. See `docs/PACK_SOUND_LOCK.md`.
 - The window can be resized, and its size is kept with the project. There is a master volume control, and the Performance panel is visible.
 - An LFO panel: target (pitch, filter, volume or off), waveform, rate and depth. New automatable parameters `lfo1Target` and `lfo1Waveform` at the end of the list, so existing parameter indices do not change.
 - Changes made in the zone editor are saved with projects and user presets.
@@ -18,6 +18,8 @@ All notable changes to Open Synth are documented here.
 - **The VST3 and AU plugins receive notes.** They were built as audio effects without MIDI input, so the VST3 stayed silent in a host. Hosts now list them as instruments; the AU type changes from effect to instrument, so AU hosts treat it as a new plugin.
 - **The LFO works.** It was advanced once per audio block instead of once per sample, and a preset's LFO target never reached the engine. 225 factory presets ask for vibrato, filter movement or tremolo and now have it; the other 5,375 have no LFO target and are not changed by this.
 - Loading a factory preset resets the instrument realism controls. Settings from the patch before used to colour it.
+- High notes on the wavetable waveforms no longer alias: each octave plays a version of the table without the harmonics that would fold back.
+- The filter is more accurate: low-pass and band-pass no longer brighten towards the top of the range, notch and shelf work as intended, cutoff, resonance and drive move without steps, and the filter no longer goes silent at low sample rates.
 - The Phaser no longer gets several times louder above half Mix.
 - Changing an effect type from the window or by automation no longer builds the effect on the audio thread (current engine).
 - Loading a file in the phrase sampler while a phrase plays no longer reads freed memory.
@@ -31,6 +33,8 @@ All notable changes to Open Synth are documented here.
 - Black keys are drawn and can be played with the mouse. Knobs show their position in their range, and labels are no longer cut off.
 - Closing the window while audio is running no longer risks a crash.
 - Closing the plugin window while "Save Preset" is open, then pressing Save, no longer crashes.
+- "Save Preset" asks before it replaces a preset with the same name, and the name can be typed as soon as the dialog opens.
+- The Detune knobs show 0 in the middle instead of a value such as 1.49012e-06.
 - The window no longer leaks memory with every preset it loads.
 - The Linux uninstaller removes only the files it installed. It used to delete all of `~/.clap/samples`, and the Windows one all of `Common Files\CLAP\samples`, including other products' files.
 - Completed FX factory creation and descriptor/normalized-parameter contracts, implemented full-parallel routing and master mix, and corrected EQ/Resonant Filter/Parametric EQ instability.
@@ -41,6 +45,7 @@ All notable changes to Open Synth are documented here.
 - **License changed from Apache-2.0 to AGPL-3.0-only** as of this release, because JUCE is used under its AGPLv3 option. Releases up to and including 2.3.0 remain under Apache-2.0. Third-party licenses are listed in the new NOTICE file.
 
 ### Known limitations
+- A project that has the 2.3.0 VST3 on a track can stay silent after the update, because the host saved the plugin as an effect without notes. Save the sound as a user preset, add the plugin to the track again and load it.
 - Presets on the 2.2.0 engine keep that engine's behaviour, including an effect type change that is built on the audio thread.
 - The instrument realism values in the factory presets are not used yet.
 - Automated tests run on Linux, Windows and macOS; the plugins have not been tested by hand in a DAW on Windows or macOS.
