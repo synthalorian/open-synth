@@ -84,7 +84,8 @@ bool UserPresetManager::resetsToDefaultWhenMissing(const juce::String& paramID)
 {
     return paramID == "osc1PulseWidth" || paramID == "osc2PulseWidth"
         || paramID == "lfo1Waveform" || paramID == "lfo1Target"
-        || paramID == "perfUpperLevel" || paramID == "perfLowerLevel" || paramID == "perfLowerOctave";
+        || paramID == "perfUpperLevel" || paramID == "perfLowerLevel" || paramID == "perfLowerOctave"
+        || paramID.startsWith("rhythm");
 }
 
 juce::String UserPresetManager::getParameterKey(const juce::AudioProcessorParameter& param)

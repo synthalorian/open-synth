@@ -106,6 +106,9 @@ public:
     /// Master drum level (0.0–1.0).
     void setLevel(float level);
 
+    /// True when no drum is sounding.
+    bool isSilent() const;
+
     /// Kill all sounding voices.
     void allNotesOff();
 

@@ -362,6 +362,28 @@ private:
 };
 
 // ── Performance Controls (Juno-Di inspired) ────────────────────────────────
+// The rhythm section: start, fill, pattern, kit, tempo and level.
+class RhythmPanel : public juce::Component, private juce::Timer {
+public:
+    explicit RhythmPanel(OpenSynthProcessor& processor);
+    ~RhythmPanel() override { stopTimer(); }
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    OpenSynthProcessor& processor_;
+    juce::TextButton playButton_, variationButton_, fillButton_;
+    juce::ComboBox patternBox_, kitBox_, fillEveryBox_;
+    juce::Slider tempoSlider_, levelSlider_;
+    juce::Label tempoLabel_, levelLabel_, fillEveryLabel_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> tempoAttach_, levelAttach_;
+    int shownBeat_ = -1;
+
+    int value(const char* id) const;
+    void set(const char* id, float plainValue);
+    void timerCallback() override;
+};
+
 class PerformancePanel : public juce::Component {
 public:
     PerformancePanel(juce::AudioProcessorValueTreeState& apvts);
@@ -717,6 +739,7 @@ private:
     PhraseSamplerPanel phraseSamplerPanel_;
     SamplePanel samplePanel_;
     PerformancePanel performancePanel_;
+    RhythmPanel rhythmPanel_;
     PianoKeyboard keyboard_;
 
     // Waveform oscilloscope

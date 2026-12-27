@@ -11,6 +11,7 @@
 
 #include "classic_grid.h"
 #include "take_recorder.h"
+#include "rhythm_machine.h"
 #include <array>
 
 namespace opensynth_classic220 { class SynthEngineWrapper; }
@@ -72,6 +73,9 @@ public:
     bool applyUserPreset(const UserPreset& preset);
     bool loadSampleFile(const juce::File& file);
     void clearSample();
+
+    // ── Rhythm ────────────────────────────────────────────────────────
+    RhythmMachine& getRhythmMachine() { return rhythm_; }
 
     // ── Recording ─────────────────────────────────────────────────────
     // Records the output and the keys until stopped, with the window open or
@@ -179,7 +183,7 @@ private:
     struct SecondSoundTag {};
     explicit OpenSynthProcessor(SecondSoundTag) : OpenSynthProcessor() { isSecond_ = true; limiterEnabled_ = false; }
     bool isSecond_ = false;
-    float tempo_ = 0.0f; // second sound: the arpeggiator tempo of the first
+    float tempo_ = 0.0f; // of the arpeggiator when it follows the rhythm or the first sound
     std::unique_ptr<OpenSynthProcessor> second_; // replaced under secondLock_
     juce::SpinLock secondLock_;
     std::atomic<bool> hasSecond_{false};
@@ -197,6 +201,9 @@ private:
     void keepPerformance(juce::XmlElement& sound) const;
 
     TakeRecorder recorder_;
+    RhythmMachine rhythm_;
+    RhythmMachine::Host hostClock_; // of this block
+    void addRhythm(juce::AudioBuffer<float>& buffer);
 
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;

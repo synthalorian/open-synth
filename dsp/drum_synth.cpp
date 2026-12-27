@@ -112,6 +112,8 @@ void DrumKit::configureVoice(DrumVoice& v, DrumType type,
     float tuning = cfg.tuning;
     float decay  = (cfg.decay >= 0.0f) ? cfg.decay : -1.0f;
 
+    v.velocity *= cfg.level;
+
     switch (type) {
         case DrumType::KICK:
             v.baseDecay = (decay >= 0.0f) ? decay : 0.45f;
@@ -254,7 +256,7 @@ void DrumKit::noteOn(int midiNote, float velocity) {
     if (type == DrumType::CLOSED_HH) {
         for (int i = 0; i < kMaxVoices; ++i) {
             if (voices_[i].active && voices_[i].type == DrumType::OPEN_HH) {
-                voices_[i].chokeLevel = 0.0f;
+                voices_[i].chokeLevel = std::min(voices_[i].chokeLevel, 0.999f); // fades out in 4 ms
             }
         }
     }
@@ -272,10 +274,10 @@ void DrumKit::noteOff(int midiNote) {
     for (int i = 0; i < kMaxVoices; ++i) {
         if (voices_[i].active) {
             if (type == DrumType::CLOSED_HH && voices_[i].type == DrumType::OPEN_HH) {
-                voices_[i].chokeLevel = 0.0f;
+                voices_[i].chokeLevel = std::min(voices_[i].chokeLevel, 0.999f); // fades out in 4 ms
             }
             if (voices_[i].type == type && type == DrumType::OPEN_HH) {
-                voices_[i].chokeLevel = 0.0f;
+                voices_[i].chokeLevel = std::min(voices_[i].chokeLevel, 0.999f); // fades out in 4 ms
             }
         }
     }
@@ -750,7 +752,7 @@ void DrumKit::process(float* leftOut, float* rightOut, uint32_t numFrames) {
 // ── Kit preset ───────────────────────────────────────────────────────────────
 
 void DrumKit::setKitPreset(int index) {
-    if (index < 0 || index >= 10) index = 0;
+    if (index < 0 || index >= 18) index = 0;
     currentKit_ = index;
 }
 
@@ -761,6 +763,12 @@ void DrumKit::setLevel(float level) {
 }
 
 // ── All notes off ────────────────────────────────────────────────────────────
+
+bool DrumKit::isSilent() const {
+    for (const auto& voice : voices_)
+        if (voice.active) return false;
+    return true;
+}
 
 void DrumKit::allNotesOff() {
     for (int i = 0; i < kMaxVoices; ++i) {
