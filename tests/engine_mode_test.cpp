@@ -12,6 +12,7 @@
 #include "preset_library_full.h"
 #include "preset_data.h"
 #include "user_preset_manager.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -217,6 +218,53 @@ int main()
         const auto back = renderNote(proc);
         for (float s : back) if (!std::isfinite(s)) { CHECK(false); break; }
     }
+
+    // ── Classic timing does not depend on the host's buffer size ───────
+    for (const bool arpeggio : {false, true})
+    {
+        const auto play = [&](std::vector<int> blocks) {
+            OpenSynthProcessor proc;
+            mgr.loadPreset(dry, proc.getParameters());
+            if (arpeggio) { setParam(proc, "arpEnabled", 1.0f); setParam(proc, "arpTempo", 137.0f); }
+            const int largest = *std::max_element(blocks.begin(), blocks.end());
+            proc.setPlayConfigDetails(0, 2, 48000.0, largest);
+            proc.prepareToPlay(48000.0, largest);
+            const std::vector<std::pair<int, juce::MidiMessage>> notes {
+                {700, juce::MidiMessage::noteOn(1, 45, 0.8f)}, {9001, juce::MidiMessage::noteOn(1, 52, 0.7f)},
+                {23456, juce::MidiMessage::noteOff(1, 45)}, {30011, juce::MidiMessage::noteOff(1, 52)},
+                {33333, juce::MidiMessage::noteOn(1, 40, 0.9f)}};
+            std::vector<float> out;
+            for (size_t b = 0; (int)out.size() < 48000; ++b)
+            {
+                const int pos = (int)out.size(), n = std::min(blocks[b % blocks.size()], 48000 - pos);
+                juce::AudioBuffer<float> buffer(2, n);
+                buffer.clear();
+                juce::MidiBuffer midi;
+                for (const auto& [at, message] : notes)
+                    if (at >= pos && at < pos + n) midi.addEvent(message, at - pos);
+                proc.processBlock(buffer, midi);
+                out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + n);
+            }
+            return out;
+        };
+        const auto reference = play({512});
+        CHECK(rms(reference) > 1.0e-3);
+        for (const auto& blocks : std::vector<std::vector<int>>{{1}, {32}, {441}, {1024}, {4096}, {17, 960, 3, 512, 2000}})
+        {
+            const double diff = maxDifference(reference, play(blocks));
+            std::printf("classic%s, blocks of %d vs 512: max difference %g\n", arpeggio ? " arpeggio" : "", blocks.front(), diff);
+            CHECK(diff < 1.0e-6);
+        }
+        if (!arpeggio)
+        {
+            int first = 0;
+            while (first < (int)reference.size() && reference[(size_t)first] == 0.0f) ++first;
+            std::printf("classic: note sent at 700, first sound at %d\n", first);
+            CHECK(first >= 700 && first < 710);
+        }
+    }
+
+    CHECK(mgr.hasPreset("Dry Bass Copy") && !mgr.hasPreset("No Such Preset"));
 
     dir.deleteRecursively();
     std::printf(g_failures == 0 ? "engine_mode_test: OK\n" : "engine_mode_test: %d FAILED\n", g_failures);

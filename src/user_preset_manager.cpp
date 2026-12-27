@@ -1,5 +1,6 @@
 #include "user_preset_manager.h"
 #include "engine_mode.h"
+#include <algorithm>
 
 namespace opensynth {
 
@@ -175,6 +176,13 @@ void UserPresetManager::writePresetsToDisk(const std::vector<UserPreset>& preset
     auto file = getPresetsFile();
     auto jsonString = juce::JSON::toString(juce::var(array), true);
     file.replaceWithText(jsonString);
+}
+
+bool UserPresetManager::hasPreset(const juce::String& name) const
+{
+    const auto presets = getUserPresets();
+    return std::any_of(presets.begin(), presets.end(),
+                       [wanted = name.trim()](const UserPreset& p) { return p.name == wanted; });
 }
 
 bool UserPresetManager::savePreset(const juce::String& name, const juce::String& category,

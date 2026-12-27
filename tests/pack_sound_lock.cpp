@@ -9,7 +9,7 @@
 //     previews/<name>.ogg    the shipped previews
 //
 // Usage:
-//   pack_sound_lock [--results <file.tsv>] [--keep-renders <dir>] [--expect <n>]
+//   pack_sound_lock [--results <file.tsv>] [--keep-renders <dir>] [--expect <n>] [--block <n>]
 //                   <pack-dir> [<pack-dir> ...]
 //   OPEN_SYNTH_PACKS=<dir with one sub-folder per pack> pack_sound_lock
 //
@@ -33,7 +33,8 @@ namespace {
 
 // ── Render protocol: the one the pack previews were made with ──────────────
 constexpr double kSampleRate = 48000.0;
-constexpr int    kBlock      = 512;
+constexpr int    kGrid       = 512;     // the block size of the preview harness
+int gHostBlock = kGrid;                  // --block: the result must not depend on it
 constexpr float  kPeakTarget = 0.891f;   // -1 dBFS
 constexpr double kFadeSecs   = 0.05;
 
@@ -187,24 +188,27 @@ juce::AudioBuffer<float> render(const UserPreset& preset, const juce::var& spec)
     OpenSynthProcessor p;
     UserPresetManager mgr(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("open-synth-pack-sound-lock"));
     mgr.loadPreset(preset, p.getParameters());
-    p.setPlayConfigDetails(0, 2, kSampleRate, kBlock);
-    p.prepareToPlay(kSampleRate, kBlock);
+    p.setPlayConfigDetails(0, 2, kSampleRate, gHostBlock);
+    p.prepareToPlay(kSampleRate, gHostBlock);
 
     const int total = (int) ((double) spec["seconds"] * kSampleRate);
+    // 2.2.0 started every note at the start of its block, so that is where the
+    // notes of the previews are. The plugin now plays a note where it is sent.
+    const auto onGrid = [](double seconds) { return (int) (seconds * kSampleRate) / kGrid * kGrid; };
     struct Ev { int sample; juce::MidiMessage m; };
     std::vector<Ev> evs;
     if (auto* notes = spec["notes"].getArray())
         for (auto& n : *notes) {
             const int note = n["note"], vel = n["vel"];
             const double start = n["start"], len = n["len"];
-            evs.push_back({ (int) (start * kSampleRate), juce::MidiMessage::noteOn(1, note, (juce::uint8) vel) });
-            evs.push_back({ (int) ((start + len) * kSampleRate), juce::MidiMessage::noteOff(1, note) });
+            evs.push_back({ onGrid(start), juce::MidiMessage::noteOn(1, note, (juce::uint8) vel) });
+            evs.push_back({ onGrid(start + len), juce::MidiMessage::noteOff(1, note) });
         }
 
     juce::AudioBuffer<float> all(2, total); all.clear();
-    juce::AudioBuffer<float> buf(2, kBlock);
-    for (int pos = 0; pos < total; pos += kBlock) {
-        const int n = std::min(kBlock, total - pos);
+    juce::AudioBuffer<float> buf(2, gHostBlock);
+    for (int pos = 0; pos < total; pos += gHostBlock) {
+        const int n = std::min(gHostBlock, total - pos);
         buf.setSize(2, n, false, false, true); buf.clear();
         juce::MidiBuffer midi;
         for (auto& e : evs) if (e.sample >= pos && e.sample < pos + n) midi.addEvent(e.m, e.sample - pos);
@@ -304,6 +308,7 @@ int main(int argc, char** argv)
         if (a == "--results" && i + 1 < argc) results = cwd.getChildFile(argv[++i]);
         else if (a == "--keep-renders" && i + 1 < argc) keep = cwd.getChildFile(argv[++i]);
         else if (a == "--expect" && i + 1 < argc) expect = std::atoi(argv[++i]);
+        else if (a == "--block" && i + 1 < argc) gHostBlock = juce::jlimit(1, 8192, std::atoi(argv[++i]));
         else if (a.startsWith("--")) { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
         else packs.add(cwd.getChildFile(a));
     }

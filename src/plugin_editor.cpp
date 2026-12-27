@@ -80,7 +80,11 @@ void SynthKnob::paint(juce::Graphics& g)
     else if (getInterval() >= 1.0f)
         valText = juce::String(static_cast<int>(std::round(val)));
     else if (range > 100.0f)
-        valText = juce::String(val, 0);
+    {
+        // juce::String(val, 0) means "all digits", not "no decimals"
+        const bool fraction = std::abs(val) < 100.0f && std::abs(val - std::round(val)) >= 0.05f;
+        valText = fraction ? juce::String(val, 1) : juce::String(juce::roundToInt(val));
+    }
     else if (range > 10.0f)
         valText = juce::String(val, 1);
     else
@@ -2143,29 +2147,59 @@ void OpenSynthEditor::showCurrentPatch()
 
 void OpenSynthEditor::saveCurrentPreset()
 {
+    askPresetName(titleLabel_.getText());
+}
+
+void OpenSynthEditor::askPresetName(const juce::String& suggestion)
+{
     auto* alert = new juce::AlertWindow("Save Preset", "Enter a name for your preset:", juce::AlertWindow::QuestionIcon, this);
-    alert->addTextEditor("name", titleLabel_.getText(), "Preset Name");
+    alert->addTextEditor("name", suggestion, "Preset Name");
     alert->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
     alert->enterModalState(true, juce::ModalCallbackFunction::create(
-        [this, alert, window = juce::Component::SafePointer<OpenSynthEditor>(this)](int result)
+        [alert, window = juce::Component::SafePointer<OpenSynthEditor>(this)](int result)
     {
         // The plugin window may have been closed while the dialog was open.
-        if (result == 1 && window != nullptr)
-        {
-            juce::String name = alert->getTextEditorContents("name").trim();
-            if (name.isNotEmpty())
-            {
-                if (userPresetManager_.savePreset(name, "Custom", {}, processor_.getParameters()))
-                {
-                    titleLabel_.setText(name, juce::dontSendNotification);
-                    presetBrowser_.refreshUserPresets();
-                    showUndoFeedback("Preset Saved");
-                }
-            }
-        }
+        if (result != 1 || window == nullptr) return;
+        const auto name = alert->getTextEditorContents("name").trim();
+        if (name.isEmpty()) return;
+        if (window->userPresetManager_.hasPreset(name))
+            window->confirmReplacePreset(name);
+        else
+            window->storePreset(name);
     }), true); // deletes the dialog
+    // So the name can be typed right away. The dialog's window only has the
+    // keyboard a moment after it opens.
+    juce::Timer::callAfterDelay(150, [box = juce::Component::SafePointer<juce::TextEditor>(alert->getTextEditor("name"))]
+    {
+        if (box != nullptr) box->grabKeyboardFocus();
+    });
+}
+
+void OpenSynthEditor::confirmReplacePreset(const juce::String& name)
+{
+    auto* alert = new juce::AlertWindow("Replace Preset", "\"" + name + "\" already exists. Replace it?",
+                                        juce::AlertWindow::WarningIcon, this);
+    alert->addButton("Replace", 1);
+    alert->addButton("Back", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    alert->enterModalState(true, juce::ModalCallbackFunction::create(
+        [name, window = juce::Component::SafePointer<OpenSynthEditor>(this)](int result)
+    {
+        if (window == nullptr) return;
+        if (result == 1) window->storePreset(name);
+        else window->askPresetName(name);
+    }), true); // deletes the dialog
+}
+
+void OpenSynthEditor::storePreset(const juce::String& name)
+{
+    if (userPresetManager_.savePreset(name, "Custom", {}, processor_.getParameters()))
+    {
+        titleLabel_.setText(name, juce::dontSendNotification);
+        presetBrowser_.refreshUserPresets();
+        showUndoFeedback("Preset Saved");
+    }
 }
 
 void OpenSynthEditor::showUndoFeedback(const juce::String& text)

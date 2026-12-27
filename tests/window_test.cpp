@@ -430,6 +430,58 @@ int main(int argc, char** argv)
                 if (auto* dialog = juce::ModalComponentManager::getInstance()->getModalComponent(0)) dialog->exitModalState(1);
             });
             steps.push_back([&] { CHECK(juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0); });
+
+            // A name that is taken is only replaced after a second question.
+            static const char* const taken = "window_test taken name";
+            const auto dialog = [] {
+                return dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
+            };
+            const auto storedVolume = [] {
+                for (const auto& p : UserPresetManager().getUserPresets())
+                    if (p.name == taken) return (double)p.parameterValues["masterVolume"];
+                return -1.0;
+            };
+            const auto setVolume = [&proc](float v) {
+                if (auto* p = proc.getParameters().getParameter("masterVolume")) p->setValueNotifyingHost(p->convertTo0to1(v));
+            };
+            const auto pressSave = [&, dialog] { // with the taken name typed in
+                CHECK(dialog() != nullptr && dialog()->getTextEditor("name") != nullptr);
+                if (dialog() == nullptr || dialog()->getTextEditor("name") == nullptr) return;
+                dialog()->getTextEditor("name")->setText(taken);
+                dialog()->exitModalState(1);
+            };
+            const auto answer = [&, dialog](int result) {
+                CHECK(dialog() != nullptr && dialog()->getTextEditor("name") == nullptr); // the question has no name box
+                if (dialog() != nullptr) dialog()->exitModalState(result);
+            };
+            const auto askToSave = [&] {
+                auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+                if (browser != nullptr && browser->onSavePresetRequested) browser->onSavePresetRequested();
+            };
+            steps.push_back([&, setVolume, askToSave] {
+                openWindow();
+                setVolume(0.25f);
+                CHECK(UserPresetManager().savePreset(taken, "Custom", {}, proc.getParameters()));
+                setVolume(0.75f);
+                askToSave();
+            });
+            steps.push_back(pressSave);
+            steps.push_back([=] { CHECK(std::abs(storedVolume() - 0.25) < 0.01); answer(0); }); // Back
+            steps.push_back([=] { CHECK(std::abs(storedVolume() - 0.25) < 0.01); pressSave(); }); // the name box is back
+            steps.push_back([=] { answer(1); }); // Replace
+            steps.push_back([=] {
+                CHECK(std::abs(storedVolume() - 0.75) < 0.01);
+                CHECK(dialog() == nullptr);
+                setVolume(0.5f);
+                askToSave();
+            });
+            steps.push_back(pressSave);
+            steps.push_back([=] { closeWindow(); answer(1); }); // the window closes under the question
+            steps.push_back([=] {
+                CHECK(std::abs(storedVolume() - 0.75) < 0.01);
+                CHECK(dialog() == nullptr);
+                CHECK(UserPresetManager().deletePreset(taken));
+            });
         }
         steps.push_back([&] {
             if (pictureEditor == nullptr) return;

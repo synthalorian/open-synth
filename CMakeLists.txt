@@ -98,6 +98,7 @@ endif()
 # Source files
 set(OPENSYNTH_SOURCES
     src/plugin_processor.cpp
+    src/classic_grid.cpp
     src/plugin_editor.cpp
     src/synth_engine_wrapper.cpp
     src/preset_data.cpp

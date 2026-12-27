@@ -34,7 +34,12 @@ struct OpenSynthProcessor::Params {
 
     explicit Params(juce::AudioProcessorValueTreeState& s)
     {
-        auto get = [&s](const juce::String& id) { auto* v = s.getRawParameterValue(id); jassert(v != nullptr); return v; };
+        auto get = [&s, this](const juce::String& id) {
+            auto* v = s.getRawParameterValue(id);
+            jassert(v != nullptr);
+            all.push_back(v);
+            return v;
+        };
         osc1Waveform = get("osc1Waveform"); osc1Octave = get("osc1Octave"); osc1Detune = get("osc1Detune");
         osc1Volume = get("osc1Volume"); osc1PulseWidth = get("osc1PulseWidth");
         osc2Waveform = get("osc2Waveform"); osc2Octave = get("osc2Octave"); osc2Detune = get("osc2Detune");
@@ -62,7 +67,25 @@ struct OpenSynthProcessor::Params {
         realismClickMix = get("realismClickMix"); realismSympatheticMix = get("realismSympatheticMix");
         realismAttackCurve = get("realismAttackCurve"); realismBrightnessSens = get("realismBrightnessSens");
         mpeEnabled = get("mpeEnabled"); mpeZone = get("mpeZone"); mpeBendRange = get("mpeBendRange");
+        seen.resize(all.size());
     }
+
+    // Has any value changed since the last call? Audio thread only.
+    bool changed()
+    {
+        bool result = false;
+        for (size_t i = 0; i < all.size(); ++i)
+        {
+            const float value = all[i]->load(std::memory_order_relaxed);
+            result = result || value != seen[i];
+            seen[i] = value;
+        }
+        return result;
+    }
+
+private:
+    std::vector<P> all;
+    std::vector<float> seen;
 };
 
 OpenSynthProcessor::OpenSynthProcessor()
@@ -88,10 +111,11 @@ void OpenSynthProcessor::rebuildClassicEngine()
 {
     auto fresh = std::make_unique<ClassicWrapper>();
     if (preparedSampleRate_ > 0.0)
-        fresh->prepare(preparedSampleRate_, preparedBlockSize_);
+        fresh->prepare(preparedSampleRate_, ClassicGrid::kBlock);
     {
         const juce::SpinLock::ScopedLockType lock(classicLock_);
         std::swap(classic_, fresh);
+        classicGrid_.reset();
     }
     // the previous engine (now in `fresh`) is freed here, outside the lock
 }
@@ -487,8 +511,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         const juce::SpinLock::ScopedTryLockType lock(classicLock_);
         if (lock.isLocked() && classic_ != nullptr)
         {
-            pushCommonParameters(*classic_);
-            classic_->render(buffer, midiMessages);
+            classicGrid_.render(*classic_, buffer, midiMessages, params_->changed(),
+                                [this] { pushCommonParameters(*classic_); });
             updateMeters(buffer, classic_->getActiveVoiceCount(), classic_->getCpuLoad());
         }
         else
