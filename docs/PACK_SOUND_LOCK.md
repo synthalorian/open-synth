@@ -37,6 +37,15 @@ preset loaded through `UserPreset::fromJSON` and `UserPresetManager::loadPreset`
 a 50 ms fade-out and peak normalisation to -1 dBFS. `std::srand(1)` runs before each
 preset.
 
+2.2.0 started every note at the start of its audio block, so the notes of the previews
+begin on multiples of 512 samples. The lock sends them there. In the plugin a note starts
+exactly where the host puts it, up to 10.7 ms later than in the preview's timing.
+
+`--block <n>` renders with another host buffer size. The result must be the same: the old
+engine does part of its work once per call (arpeggiator, LFO, headroom, parameter values),
+and `src/classic_grid.cpp` keeps that on a 512-sample grid. Check a few sizes, such as 64,
+441 and 2048, after any change there.
+
 ## What counts as a match
 
 The previews are Ogg Vorbis, so the comparison cannot be bit-exact. Three scores are

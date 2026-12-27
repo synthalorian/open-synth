@@ -9,6 +9,8 @@
 #include <atomic>
 #include <memory>
 
+#include "classic_grid.h"
+
 namespace opensynth_classic220 { class SynthEngineWrapper; }
 
 namespace opensynth {
@@ -176,6 +178,7 @@ private:
     double preparedSampleRate_ = 0.0;
     int preparedBlockSize_ = 0;
     void rebuildClassicEngine();
+    ClassicGrid classicGrid_; // guarded by classicLock_
 
     // Raw parameter values, looked up once.
     struct Params;
