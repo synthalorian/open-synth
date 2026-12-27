@@ -732,6 +732,9 @@ private:
     void loadPresetByID(const juce::String& id);
     void showCurrentPatch();
     void saveCurrentPreset();
+    void askPresetName(const juce::String& suggestion);
+    void confirmReplacePreset(const juce::String& name);
+    void storePreset(const juce::String& name);
     void showUndoFeedback(const juce::String& text);
 
     // App state persistence

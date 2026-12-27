@@ -37,6 +37,9 @@ public:
                     const juce::StringArray& tags,
                     juce::AudioProcessorValueTreeState& apvts);
 
+    // Is there a user preset with this name already? Saving would replace it.
+    bool hasPreset(const juce::String& name) const;
+
     // Load a user preset into APVTS. Also selects the sound engine the
     // preset was made for when the processor supports it.
     bool loadPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts);
