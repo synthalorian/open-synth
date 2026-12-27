@@ -4,6 +4,18 @@ All notable changes to Open Synth are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Split and Dual with two full sounds.** Choose any preset as Sound 2 in the Performance panel. Split plays it below the split point, Dual plays both together. Each sound has its own engine, effects, samples and arpeggiator, its own level, and Sound 2 its own octave. Swap exchanges them, so the panels can edit either one. Projects and user presets keep both. Without a Sound 2, Split and Layer (now called Dual) work as before.
+- **Recording.** The Rec button records what you hear to a 24-bit WAV file, and the keys to a MIDI file next to it, in the `Open Synth` folder of your music folder. Right-click the button to open the folder.
+- **A rhythm section**: 42 rhythms in nine styles, each with variations A and B and two fills, on 18 drum kits, with its own tempo and level and an automatic fill every 2 to 16 bars. It follows the host while the host plays and runs on its own otherwise. While it runs, the arpeggiator uses its tempo. Changing sounds does not interrupt it.
+- New automatable parameters at the end of the list, so existing parameter indices do not change: `perfUpperLevel`, `perfLowerLevel`, `perfLowerOctave`, `rhythmOn`, `rhythmPattern`, `rhythmVariation`, `rhythmKit`, `rhythmLevel`, `rhythmTempo` and `rhythmFillEvery`.
+- `two_sounds_test`, `recording_test` and `rhythm_test`.
+
+### Fixed
+- Messages such as "Preset Saved" and "Undo" are visible. They were drawn behind the panels.
+- The help texts of buttons are shown when the mouse rests on them.
+- The drum kit plays every tom, the open high conga and the shaker, uses the level each kit sets per drum, and closes an open hi-hat without a click.
+
 ## [2.4.0] — 2026-12-26
 
 ### Added

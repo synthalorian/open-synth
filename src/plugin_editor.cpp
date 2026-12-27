@@ -1675,6 +1675,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
       phraseSamplerPanel_(proc),
       samplePanel_(proc.getParameters(), proc),
       performancePanel_(proc.getParameters()),
+      rhythmPanel_(proc),
       keyboard_(proc)
 {
     addAndMakeVisible(content_);
@@ -1722,6 +1723,21 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     presetButton_.onClick = [this]() { showPresetBrowser(); };
     content_.addAndMakeVisible(presetButton_);
 
+    recordButton_.setButtonText("Rec");
+    recordButton_.setTooltip("Record the sound and the keys to files in Music/Open Synth. Right-click to open the folder.");
+    recordButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
+    recordButton_.setColour(juce::TextButton::textColourOffId, SynthColors::danger());
+    recordButton_.onClick = [this] { toggleRecording(); };
+    recordButton_.onMenu = [this] {
+        juce::PopupMenu menu;
+        menu.addItem("Open the recordings folder", [] {
+            const auto folder = TakeRecorder::defaultFolder();
+            if (folder.createDirectory()) folder.startAsProcess();
+        });
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(recordButton_));
+    };
+    content_.addAndMakeVisible(recordButton_);
+
     setlistButton_.setButtonText("Setlist");
     setlistButton_.setColour(juce::TextButton::buttonColourId, SynthColors::card());
     setlistButton_.setColour(juce::TextButton::textColourOffId, SynthColors::cyan());
@@ -1751,7 +1767,10 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     undoFeedbackLabel_.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
     undoFeedbackLabel_.setColour(juce::Label::textColourId, SynthColors::neonYellow());
     undoFeedbackLabel_.setJustificationType(juce::Justification::centred);
-    content_.addAndMakeVisible(undoFeedbackLabel_);
+    undoFeedbackLabel_.setColour(juce::Label::backgroundColourId, SynthColors::surface());
+    undoFeedbackLabel_.setColour(juce::Label::outlineColourId, SynthColors::neonYellow());
+    undoFeedbackLabel_.setInterceptsMouseClicks(false, false);
+    content_.addChildComponent(undoFeedbackLabel_);
 
     // Setlist overlay
     setlistOverlay_.onSlotSelected = [this](int slotIndex) {
@@ -1783,7 +1802,10 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     // Preset browser callback
     presetBrowser_.onPresetSelected = [this](int presetIndex) {
         if (presetIndex >= 0 && presetIndex < kNumFullPresets) {
-            loadPresetByIndex(presetIndex);
+            if (choosingSecondSound_)
+                processor_.loadSecondFactoryPreset(presetIndex);
+            else
+                loadPresetByIndex(presetIndex);
             presetBrowser_.setVisible(false);
         }
     };
@@ -1795,6 +1817,12 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
                                : juce::String("Import failed"));
     };
     presetBrowser_.onUserPresetSelected = [this](const UserPreset& preset) {
+        if (choosingSecondSound_)
+        {
+            processor_.applySecondUserPreset(preset);
+            presetBrowser_.setVisible(false);
+            return;
+        }
         processor_.applyUserPreset(preset);
         samplePanel_.refresh();
         titleLabel_.setText(preset.name, juce::dontSendNotification);
@@ -1841,6 +1869,7 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     content_.addAndMakeVisible(dbeamPanel_);
     content_.addAndMakeVisible(phraseSamplerPanel_);
     content_.addAndMakeVisible(performancePanel_);
+    content_.addAndMakeVisible(rhythmPanel_);
     content_.addAndMakeVisible(keyboard_);
     content_.addAndMakeVisible(waveformDisplay_);
     proc.setWaveformDisplay(&waveformDisplay_);
@@ -1867,11 +1896,9 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
         splitOverlay_.setSplitPoint(note);
     };
 
-    performancePanel_.onLayerChanged = [this](bool enabled)
-    {
-        juce::ignoreUnused(enabled);
-        // Layer on/off could toggle osc2 volume or enable split mode
-    };
+    performancePanel_.onChooseSecondSound = [this] { showPresetBrowser(true); };
+    performancePanel_.onSwapSounds = [this] { processor_.swapSounds(); showCurrentPatch(); };
+    performancePanel_.onClearSecondSound = [this] { processor_.clearSecondSound(); };
 
     dbeamPanel_.onValueChanged = [this](float value)
     {
@@ -2068,6 +2095,19 @@ void OpenSynthEditor::timerCallback()
     lfoPanel_.setAlpha(classic ? 0.4f : 1.0f);
     engineLabel_.setText(classic ? "2.2.0 sound" : "Current sound", juce::dontSendNotification);
 
+    const bool recording = processor_.isRecording();
+    if (recording || wasRecording_)
+    {
+        const int seconds = static_cast<int>(processor_.getRecordedSeconds());
+        recordButton_.setButtonText(recording ? juce::String(seconds / 60) + ":" + juce::String(seconds % 60).paddedLeft('0', 2)
+                                              : juce::String("Rec"));
+        recordButton_.setColour(juce::TextButton::buttonColourId, recording ? SynthColors::danger() : SynthColors::card());
+        recordButton_.setColour(juce::TextButton::textColourOffId, recording ? SynthColors::text() : SynthColors::danger());
+        wasRecording_ = recording;
+    }
+
+    performancePanel_.showSecondSound(processor_.getSecondPatchInfo().name);
+
     // Push audio buffer to scope
     auto buffer = processor_.getScopeBuffer();
     if (!buffer.empty())
@@ -2086,12 +2126,16 @@ void OpenSynthEditor::timerCallback()
     {
         undoFeedbackCounter_--;
         if (undoFeedbackCounter_ <= 0)
-            undoFeedbackLabel_.setText("", juce::dontSendNotification);
+            undoFeedbackLabel_.setVisible(false);
     }
 }
 
-void OpenSynthEditor::showPresetBrowser()
+void OpenSynthEditor::showPresetBrowser(bool forSecondSound)
 {
+    choosingSecondSound_ = forSecondSound;
+    presetBrowser_.setHeading(forSecondSound ? "CHOOSE SOUND 2" : "PRESET BROWSER");
+    const auto patch = forSecondSound ? processor_.getSecondPatchInfo() : processor_.getPatchInfo();
+    presetBrowser_.setCurrentPreset(findFactoryPresetIndex(patch.id), patch.name.isNotEmpty() ? patch.name : juce::String("-"));
     presetBrowser_.setVisible(true);
     presetBrowser_.toFront(true);
 }
@@ -2202,9 +2246,26 @@ void OpenSynthEditor::storePreset(const juce::String& name)
     }
 }
 
+void OpenSynthEditor::toggleRecording()
+{
+    if (!processor_.isRecording())
+    {
+        if (!processor_.startRecording())
+            showUndoFeedback("Cannot record: no audio, or no access to the Music folder");
+        return;
+    }
+    const auto take = processor_.stopRecording();
+    if (take.complete)
+        showUndoFeedback("Saved in Music/Open Synth");
+    else
+        showUndoFeedback("Saved, but parts are missing: disk full or too slow");
+}
+
 void OpenSynthEditor::showUndoFeedback(const juce::String& text)
 {
     undoFeedbackLabel_.setText(text, juce::dontSendNotification);
+    undoFeedbackLabel_.setVisible(true);
+    undoFeedbackLabel_.toFront(false);
     undoFeedbackCounter_ = 30; // ~3 seconds at 10Hz timer
 }
 
@@ -2245,7 +2306,8 @@ void OpenSynthEditor::resized()
     redoButton_.setBounds(header.removeFromRight(56).reduced(2, 0));
     presetButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
     setlistButton_.setBounds(header.removeFromRight(84).reduced(2, 0));
-    titleLabel_.setBounds(header.removeFromLeft(270));
+    recordButton_.setBounds(header.removeFromRight(72).reduced(2, 0));
+    titleLabel_.setBounds(header.removeFromLeft(254));
     favorites_.setBounds(header.removeFromLeft(270));
     engineLabel_.setBounds(header.removeFromLeft(104).reduced(4, 8));
     meters_.setBounds(header.removeFromLeft(140).reduced(2, 0));
@@ -2273,10 +2335,11 @@ void OpenSynthEditor::resized()
 
     auto samples = b.removeFromTop(172);
     b.removeFromTop(gap);
-    const int column = (samples.getWidth() - gap * 3) / 4;
-    waveformDisplay_.setBounds(samples.removeFromRight(column));
+    waveformDisplay_.setBounds(samples.removeFromRight(204));
     samples.removeFromRight(gap);
-    phraseSamplerPanel_.setBounds(samples.removeFromRight(column));
+    rhythmPanel_.setBounds(samples.removeFromRight(340));
+    samples.removeFromRight(gap);
+    phraseSamplerPanel_.setBounds(samples.removeFromRight(240));
     samples.removeFromRight(gap);
     samplePanel_.setBounds(samples);
 
@@ -2287,7 +2350,7 @@ void OpenSynthEditor::resized()
     presetBrowser_.setBounds(all);
     setlistOverlay_.setBounds(all);
     splitOverlay_.setBounds(keyboard_.getBounds());
-    undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 60));
+    undoFeedbackLabel_.setBounds(all.withSizeKeepingCentre(500, 40));
 }
 
 // ── D-Beam Panel ────────────────────────────────────────────────────────────
@@ -3292,59 +3355,248 @@ void SamplePanel::hideZoneEditor()
 
 // ── Performance Panel ───────────────────────────────────────────────────────
 
+RhythmPanel::RhythmPanel(OpenSynthProcessor& processor)
+    : processor_(processor)
+{
+    const auto button = [this](juce::TextButton& b, const char* text, const char* tip, std::function<void()> action) {
+        b.setButtonText(text);
+        b.setTooltip(tip);
+        b.setColour(juce::TextButton::buttonColourId, SynthColors::surface());
+        b.setColour(juce::TextButton::textColourOffId, SynthColors::text());
+        b.setColour(juce::TextButton::buttonOnColourId, SynthColors::hotPink());
+        b.onClick = std::move(action);
+        addAndMakeVisible(b);
+    };
+    button(playButton_, "Play", "Start or stop the rhythm. It follows the host while the host plays.", [this] {
+        // On but silent means it waits for the host: start it on its own.
+        if (value("rhythmOn") != 0 && !processor_.getRhythmMachine().isRunning())
+            processor_.getRhythmMachine().startNow();
+        else
+            set("rhythmOn", value("rhythmOn") != 0 ? 0.0f : 1.0f);
+        timerCallback();
+    });
+    button(variationButton_, "A", "Variation A or B, from the next bar", [this] {
+        set("rhythmVariation", value("rhythmVariation") != 0 ? 0.0f : 1.0f);
+        timerCallback();
+    });
+    button(fillButton_, "Fill", "Play a fill up to the next bar", [this] { processor_.getRhythmMachine().requestFill(); });
+
+    const auto box = [this](juce::ComboBox& b, const char* title, const char* id) {
+        b.setTitle(title);
+        b.onChange = [this, &b, id] {
+            if (b.getSelectedId() == 0) return;
+            set(id, static_cast<float>(b.getSelectedId() - 1));
+            // Chosen while stopped, a rhythm brings the tempo it was made for.
+            if (&b == &patternBox_ && !processor_.getRhythmMachine().isRunning())
+                set("rhythmTempo", getRhythms()[static_cast<size_t>(b.getSelectedId() - 1)].tempo);
+        };
+        addAndMakeVisible(b);
+    };
+    juce::String category;
+    const auto& rhythms = getRhythms();
+    for (int i = 0; i < static_cast<int>(rhythms.size()); ++i)
+    {
+        const auto& r = rhythms[static_cast<size_t>(i)];
+        if (category != r.category)
+        {
+            category = r.category;
+            patternBox_.addSectionHeading(category);
+        }
+        patternBox_.addItem(r.name, i + 1);
+    }
+    box(patternBox_, "Rhythm pattern", "rhythmPattern");
+    for (int i = 0; i < kNumDrumKits; ++i)
+        kitBox_.addItem(juce::String(getDrumKitName(i)) + " kit", i + 1);
+    box(kitBox_, "Drum kit", "rhythmKit");
+    for (int bars : {0, 2, 4, 8, 16})
+        fillEveryBox_.addItem(bars == 0 ? juce::String("Off") : juce::String(bars) + " bars", bars + 1);
+    box(fillEveryBox_, "Fill every", "rhythmFillEvery");
+
+    const auto label = [this](juce::Label& l, const char* text) {
+        l.setText(text, juce::dontSendNotification);
+        l.setColour(juce::Label::textColourId, SynthColors::textDim());
+        l.setFont(juce::Font(juce::FontOptions(11.0f)));
+        l.setBorderSize(juce::BorderSize<int>(0));
+        addAndMakeVisible(l);
+    };
+    const auto slider = [this](juce::Slider& s, const char* id, const char* title, int decimals) {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 40, 18);
+        s.setTitle(title);
+        addAndMakeVisible(s);
+        auto attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor_.getParameters(), id, s);
+        s.textFromValueFunction = [decimals](double v) { return juce::String(v, decimals); };
+        s.updateText();
+        return attachment;
+    };
+    label(fillEveryLabel_, "Fill every");
+    label(tempoLabel_, "Tempo");
+    tempoAttach_ = slider(tempoSlider_, "rhythmTempo", "Rhythm tempo", 0);
+    label(levelLabel_, "Level");
+    levelAttach_ = slider(levelSlider_, "rhythmLevel", "Rhythm level", 2);
+
+    timerCallback();
+    startTimerHz(20);
+}
+
+int RhythmPanel::value(const char* id) const
+{
+    return juce::roundToInt(processor_.getParameters().getRawParameterValue(id)->load());
+}
+
+void RhythmPanel::set(const char* id, float plainValue)
+{
+    if (auto* p = processor_.getParameters().getParameter(id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(plainValue));
+        p->endChangeGesture();
+    }
+}
+
+void RhythmPanel::timerCallback()
+{
+    const auto show = [](juce::ComboBox& b, int id) {
+        if (b.getSelectedId() != id && !b.isPopupActive()) b.setSelectedId(id, juce::dontSendNotification);
+    };
+    show(patternBox_, std::min(value("rhythmPattern"), static_cast<int>(getRhythms().size()) - 1) + 1);
+    show(kitBox_, std::min(value("rhythmKit"), kNumDrumKits - 1) + 1);
+    show(fillEveryBox_, value("rhythmFillEvery") + 1);
+
+    auto& machine = processor_.getRhythmMachine();
+    const bool on = value("rhythmOn") != 0;
+    playButton_.setToggleState(on, juce::dontSendNotification);
+    playButton_.setButtonText(machine.isRunning() ? "Stop" : on ? "Waiting" : "Play");
+    variationButton_.setButtonText(value("rhythmVariation") != 0 ? "B" : "A");
+    fillButton_.setToggleState(machine.isFilling(), juce::dontSendNotification);
+    if (const int beat = machine.isRunning() ? machine.currentBeat() : -1; beat != shownBeat_)
+    {
+        shownBeat_ = beat;
+        repaint(0, 0, getWidth(), 32);
+    }
+}
+
+void RhythmPanel::paint(juce::Graphics& g)
+{
+    g.setColour(SynthColors::card());
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
+    g.setColour(SynthColors::neonYellow());
+    g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+    g.drawText("RHYTHM", 12, 8, 120, 20, juce::Justification::left);
+
+    const auto& rhythms = getRhythms();
+    const int beats = rhythms[std::min(static_cast<size_t>(value("rhythmPattern")), rhythms.size() - 1)].beats;
+    for (int i = 0; i < beats; ++i)
+    {
+        g.setColour(i == shownBeat_ ? SynthColors::neonYellow() : SynthColors::gridLine());
+        g.fillEllipse(static_cast<float>(getWidth() - 12 - (beats - i) * 14), 14.0f, 8.0f, 8.0f);
+    }
+    g.setColour(SynthColors::gridLine());
+    g.drawHorizontalLine(32, 8.0f, static_cast<float>(getWidth() - 8));
+}
+
+void RhythmPanel::resized()
+{
+    auto b = getLocalBounds().reduced(12, 0).withTrimmedTop(38).withTrimmedBottom(8);
+    const int height = b.getHeight() / 4;
+    const auto row = [&b, height] { return b.removeFromTop(height).reduced(0, 3); };
+
+    auto r = row();
+    playButton_.setBounds(r.removeFromLeft(84));
+    r.removeFromLeft(6);
+    variationButton_.setBounds(r.removeFromLeft(40));
+    r.removeFromLeft(6);
+    fillButton_.setBounds(r.removeFromLeft(52));
+    r.removeFromLeft(8);
+    fillEveryLabel_.setBounds(r.removeFromLeft(50));
+    fillEveryBox_.setBounds(r);
+
+    r = row();
+    patternBox_.setBounds(r.removeFromLeft((r.getWidth() - 6) / 2 + 14));
+    r.removeFromLeft(6);
+    kitBox_.setBounds(r);
+
+    r = row();
+    tempoLabel_.setBounds(r.removeFromLeft(40));
+    tempoSlider_.setBounds(r);
+    r = row();
+    levelLabel_.setBounds(r.removeFromLeft(40));
+    levelSlider_.setBounds(r);
+}
+
 PerformancePanel::PerformancePanel(juce::AudioProcessorValueTreeState& apvts)
     : apvts_(apvts)
 {
-    splitLabel_.setText("Split", juce::dontSendNotification);
-    splitLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
-    splitLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
-    addAndMakeVisible(splitLabel_);
+    const auto label = [this](juce::Label& l, const char* text) {
+        l.setText(text, juce::dontSendNotification);
+        l.setColour(juce::Label::textColourId, SynthColors::textDim());
+        l.setFont(juce::Font(juce::FontOptions(11.0f)));
+        l.setBorderSize(juce::BorderSize<int>(0));
+        addAndMakeVisible(l);
+    };
+    const auto slider = [this](juce::Slider& s, const char* id, const char* title, int boxWidth) {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxLeft, false, boxWidth, 18);
+        s.setTitle(title);
+        addAndMakeVisible(s);
+        return std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts_, id, s);
+    };
+    const auto toggle = [this](juce::ToggleButton& b, const char* id, const char* text) {
+        b.setButtonText(text);
+        b.setColour(juce::ToggleButton::tickColourId, SynthColors::hotPink());
+        addAndMakeVisible(b);
+        return std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts_, id, b);
+    };
+    const auto button = [this](juce::TextButton& b, const char* text, const char* tip, std::function<void()>& action) {
+        b.setButtonText(text);
+        b.setTooltip(tip);
+        b.setColour(juce::TextButton::buttonColourId, SynthColors::surface());
+        b.setColour(juce::TextButton::textColourOffId, SynthColors::text());
+        b.onClick = [&action] { if (action) action(); };
+        addAndMakeVisible(b);
+    };
 
-    splitSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
-    splitSlider_.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 40, 20);
-    splitSlider_.setRange(21, 108, 1);
-    splitSlider_.setValue(60);
-    addAndMakeVisible(splitSlider_);
-    splitAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        apvts_, "perfSplitPoint", splitSlider_);
+    splitEnableAttach_ = toggle(splitButton_, "perfSplitEnabled", "Split");
+    layerAttach_ = toggle(layerButton_, "perfLayerEnabled", "Dual");
+    label(splitLabel_, "at");
+    splitAttach_ = slider(splitSlider_, "perfSplitPoint", "Split point", 34);
+    splitSlider_.textFromValueFunction = [](double v) { return juce::MidiMessage::getMidiNoteName((int)v, true, true, 4); };
+    splitSlider_.updateText();
 
-    layerButton_.setButtonText("Layer");
-    layerButton_.setColour(juce::ToggleButton::tickColourId, SynthColors::hotPink());
-    addAndMakeVisible(layerButton_);
-    layerAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        apvts_, "perfLayerEnabled", layerButton_);
+    label(secondLabel_, "Sound 2");
+    button(secondButton_, "Choose...", "Choose the second sound for Split and Dual", onChooseSecondSound);
+    button(swapButton_, "Swap", "Swap the two sounds. The panels edit sound 1.", onSwapSounds);
+    button(clearButton_, "X", "Remove the second sound", onClearSecondSound);
 
-    splitButton_.setButtonText("Split");
-    splitButton_.setColour(juce::ToggleButton::tickColourId, SynthColors::hotPink());
-    addAndMakeVisible(splitButton_);
-    splitEnableAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        apvts_, "perfSplitEnabled", splitButton_);
+    label(level1Label_, "Level 1");
+    level1Attach_ = slider(level1Slider_, "perfUpperLevel", "Sound 1 level", 34);
+    label(level2Label_, "2");
+    level2Attach_ = slider(level2Slider_, "perfLowerLevel", "Sound 2 level", 34);
 
-    transposeLabel_.setText("Transpose", juce::dontSendNotification);
-    transposeLabel_.setColour(juce::Label::textColourId, SynthColors::textDim());
-    transposeLabel_.setFont(juce::Font(juce::FontOptions(11.0f)));
-    addAndMakeVisible(transposeLabel_);
+    label(transposeLabel_, "Transpose");
+    transposeAttach_ = slider(transposeSlider_, "perfTranspose", "Transpose", 28);
+    label(octaveLabel_, "Oct 2");
+    octaveAttach_ = slider(octaveSlider_, "perfLowerOctave", "Sound 2 octave", 24);
 
-    transposeSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
-    transposeSlider_.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 40, 20);
-    transposeSlider_.setRange(-12, 12, 1);
-    transposeSlider_.setValue(0);
-    addAndMakeVisible(transposeSlider_);
-    transposeAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        apvts_, "perfTranspose", transposeSlider_);
-
-    // Callbacks
     splitSlider_.onValueChange = [this]()
     {
         if (onSplitChanged)
             onSplitChanged(static_cast<int>(splitSlider_.getValue()));
     };
+    showSecondSound({});
+}
 
-    layerButton_.onClick = [this]()
+void PerformancePanel::showSecondSound(const juce::String& name)
+{
+    if (name == secondName_) return;
+    secondName_ = name;
+    const bool loaded = name.isNotEmpty();
+    secondButton_.setButtonText(loaded ? name : juce::String("Choose..."));
+    for (auto* c : std::initializer_list<juce::Component*>{&swapButton_, &clearButton_, &level1Slider_, &level2Slider_, &octaveSlider_})
     {
-        if (onLayerChanged)
-            onLayerChanged(layerButton_.getToggleState());
-    };
+        c->setEnabled(loaded);
+        c->setAlpha(loaded ? 1.0f : 0.4f);
+    }
 }
 
 void PerformancePanel::paint(juce::Graphics& g)
@@ -3362,17 +3614,35 @@ void PerformancePanel::paint(juce::Graphics& g)
 
 void PerformancePanel::resized()
 {
-    int y = 38;
-    splitLabel_.setBounds(12, y, 50, 20);
-    splitSlider_.setBounds(64, y, getWidth() - 76, 20);
-    y += 28;
+    auto b = getLocalBounds().reduced(12, 0).withTrimmedTop(36).withTrimmedBottom(6);
+    const int height = b.getHeight() / 4;
+    const auto row = [&b, height] { return b.removeFromTop(height).reduced(0, 3); };
 
-    layerButton_.setBounds(12, y, 80, 22);
-    splitButton_.setBounds(100, y, 80, 22);
-    y += 30;
+    auto r = row();
+    splitButton_.setBounds(r.removeFromLeft(56));
+    layerButton_.setBounds(r.removeFromRight(56));
+    splitLabel_.setBounds(r.removeFromLeft(16));
+    splitSlider_.setBounds(r);
 
-    transposeLabel_.setBounds(12, y, 60, 20);
-    transposeSlider_.setBounds(74, y, getWidth() - 86, 20);
+    r = row();
+    secondLabel_.setBounds(r.removeFromLeft(50));
+    clearButton_.setBounds(r.removeFromRight(24));
+    r.removeFromRight(4);
+    swapButton_.setBounds(r.removeFromRight(44));
+    r.removeFromRight(4);
+    secondButton_.setBounds(r);
+
+    r = row();
+    level1Label_.setBounds(r.removeFromLeft(50));
+    level1Slider_.setBounds(r.removeFromLeft((r.getWidth() - 14) / 2));
+    level2Label_.setBounds(r.removeFromLeft(14).withTrimmedLeft(4));
+    level2Slider_.setBounds(r);
+
+    r = row();
+    transposeLabel_.setBounds(r.removeFromLeft(56));
+    octaveSlider_.setBounds(r.removeFromRight(76));
+    octaveLabel_.setBounds(r.removeFromRight(36).withTrimmedLeft(4));
+    transposeSlider_.setBounds(r);
 }
 
 bool OpenSynthEditor::keyPressed(const juce::KeyPress& key)

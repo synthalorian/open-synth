@@ -27,6 +27,7 @@ int gm2NoteToDrumType(int midiNote) {
 
         // ── Low Tom ────────────────────────────────────────────────────
         case 41:  // Low Floor Tom
+        case 43:  // High Floor Tom
             return static_cast<int>(DrumType::TOM_LOW);
 
         // ── Closed Hi-hat ──────────────────────────────────────────────
@@ -36,6 +37,7 @@ int gm2NoteToDrumType(int midiNote) {
 
         // ── Mid Tom ────────────────────────────────────────────────────
         case 45:  // Low Tom
+        case 47:  // Low-Mid Tom
             return static_cast<int>(DrumType::TOM_MID);
 
         // ── Open Hi-hat ────────────────────────────────────────────────
@@ -44,6 +46,7 @@ int gm2NoteToDrumType(int midiNote) {
 
         // ── High Tom ───────────────────────────────────────────────────
         case 48:  // Hi-Mid Tom
+        case 50:  // High Tom
             return static_cast<int>(DrumType::TOM_HIGH);
 
         // ── Crash ──────────────────────────────────────────────────────
@@ -66,10 +69,12 @@ int gm2NoteToDrumType(int midiNote) {
         // ── Shaker ─────────────────────────────────────────────────────
         case 54:  // Tambourine
         case 70:  // Maracas
+        case 82:  // Shaker
             return static_cast<int>(DrumType::SHAKER);
 
         // ── Conga High ─────────────────────────────────────────────────
         case 62:  // Mute Hi Conga
+        case 63:  // Open Hi Conga
             return static_cast<int>(DrumType::CONGA_HIGH);
 
         // ── Conga Low ──────────────────────────────────────────────────

@@ -10,6 +10,9 @@
 #include <memory>
 
 #include "classic_grid.h"
+#include "take_recorder.h"
+#include "rhythm_machine.h"
+#include <array>
 
 namespace opensynth_classic220 { class SynthEngineWrapper; }
 
@@ -70,6 +73,30 @@ public:
     bool applyUserPreset(const UserPreset& preset);
     bool loadSampleFile(const juce::File& file);
     void clearSample();
+
+    // ── Rhythm ────────────────────────────────────────────────────────
+    RhythmMachine& getRhythmMachine() { return rhythm_; }
+
+    // ── Recording ─────────────────────────────────────────────────────
+    // Records the output and the keys until stopped, with the window open or
+    // not. Message thread only.
+    bool startRecording(const juce::File& folder = TakeRecorder::defaultFolder());
+    TakeRecorder::Take stopRecording() { return recorder_.stop(); }
+    bool isRecording() const { return recorder_.isRecording(); }
+    double getRecordedSeconds() const { return recorder_.seconds(); }
+
+    // ── Second sound (split and dual) ─────────────────────────────────
+    // A complete sound of its own: engine, effects, samples, arpeggiator.
+    // With one loaded, Split plays it below the split point and Layer plays
+    // it together with the first sound. Without one, both work as before:
+    // a fixed bass, and a detuned copy. Message thread only.
+    bool loadSecondFactoryPreset(int index);
+    bool applySecondUserPreset(const UserPreset& preset);
+    void clearSecondSound();
+    void swapSounds();
+    bool hasSecondSound() const { return second_ != nullptr; }
+    PatchInfo getSecondPatchInfo() const { return second_ != nullptr ? second_->getPatchInfo() : PatchInfo{}; }
+    juce::String getSecondSound() override;
     juce::String getSampleSource() const override;
     // Zone editor changes as text, saved with presets and projects.
     juce::String getZoneEdits() override;
@@ -152,6 +179,32 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
 private:
+    // The second sound is a processor without a window, driven by this one.
+    struct SecondSoundTag {};
+    explicit OpenSynthProcessor(SecondSoundTag) : OpenSynthProcessor() { isSecond_ = true; }
+    bool isSecond_ = false;
+    float tempo_ = 0.0f; // of the arpeggiator when it follows the rhythm or the first sound
+    std::unique_ptr<OpenSynthProcessor> second_; // replaced under secondLock_
+    juce::SpinLock secondLock_;
+    std::atomic<bool> hasSecond_{false};
+    juce::AudioBuffer<float> secondBuffer_;
+    juce::MidiBuffer firstMidi_, secondMidi_;
+    struct Route { juce::uint8 sounds = 0, note = 0; };
+    std::array<std::array<Route, 128>, 16> routes_{}; // where each held key went; audio thread only
+    float firstGain_ = -1.0f, secondGain_ = -1.0f; // of the last block, below 0: none yet
+    std::unique_ptr<OpenSynthProcessor> makeSecondSound();
+    void publishSecondSound(std::unique_ptr<OpenSynthProcessor> sound);
+    void setSecondSound(const juce::String& text);
+    void routeMidi(const juce::MidiBuffer& midi);
+    std::unique_ptr<juce::XmlElement> soundToXml();
+    void soundFromXml(juce::XmlElement& xml);
+    void keepPerformance(juce::XmlElement& sound) const;
+
+    TakeRecorder recorder_;
+    RhythmMachine rhythm_;
+    RhythmMachine::Host hostClock_; // of this block
+    bool addRhythm(juce::AudioBuffer<float>& buffer);
+
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;

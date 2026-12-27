@@ -35,6 +35,8 @@ public:
     virtual juce::String getSampleSource() const { return {}; }
     // Changes made to those samples in the zone editor, empty for none.
     virtual juce::String getZoneEdits() { return {}; }
+    // The second sound of a split or dual as text, empty for none.
+    virtual juce::String getSecondSound() { return {}; }
 };
 
 } // namespace opensynth

@@ -362,6 +362,28 @@ private:
 };
 
 // ── Performance Controls (Juno-Di inspired) ────────────────────────────────
+// The rhythm section: start, fill, pattern, kit, tempo and level.
+class RhythmPanel : public juce::Component, private juce::Timer {
+public:
+    explicit RhythmPanel(OpenSynthProcessor& processor);
+    ~RhythmPanel() override { stopTimer(); }
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    OpenSynthProcessor& processor_;
+    juce::TextButton playButton_, variationButton_, fillButton_;
+    juce::ComboBox patternBox_, kitBox_, fillEveryBox_;
+    juce::Slider tempoSlider_, levelSlider_;
+    juce::Label tempoLabel_, levelLabel_, fillEveryLabel_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> tempoAttach_, levelAttach_;
+    int shownBeat_ = -1;
+
+    int value(const char* id) const;
+    void set(const char* id, float plainValue);
+    void timerCallback() override;
+};
+
 class PerformancePanel : public juce::Component {
 public:
     PerformancePanel(juce::AudioProcessorValueTreeState& apvts);
@@ -369,12 +391,19 @@ public:
     void resized() override;
 
     std::function<void(int)> onSplitChanged;
-    std::function<void(bool)> onLayerChanged;
+    std::function<void()> onChooseSecondSound, onSwapSounds, onClearSecondSound;
+
+    // The name on the "Sound 2" button; empty when there is no second sound.
+    void showSecondSound(const juce::String& name);
 
 private:
     juce::AudioProcessorValueTreeState& apvts_;
 
-    juce::Label splitLabel_;
+    juce::TextButton secondButton_, swapButton_, clearButton_;
+    juce::Label splitLabel_, secondLabel_, level1Label_, level2Label_, octaveLabel_;
+    juce::Slider level1Slider_, level2Slider_, octaveSlider_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> level1Attach_, level2Attach_, octaveAttach_;
+    juce::String secondName_{"?"}; // so that the first showSecondSound() counts
     juce::Slider splitSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> splitAttach_;
 
@@ -440,6 +469,8 @@ public:
     // user presets. Returns number imported, -1 on failure.
     int importPresetsFromFile(const juce::File& file);
     std::function<void(int)> onPresetsImported; // arg = count, -1 = error
+
+    void setHeading(const juce::String& title) { titleLabel_.setText(title, juce::dontSendNotification); }
 
     // Currently loaded instrument shown in the browser (-1 = user preset / none)
     void setCurrentPreset(int factoryIndex, const juce::String& name);
@@ -676,6 +707,18 @@ private:
     juce::TextButton setlistButton_;
     juce::TextButton undoButton_;
     juce::TextButton redoButton_;
+    struct RecordButton : juce::TextButton
+    {
+        std::function<void()> onMenu;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!e.mods.isPopupMenu()) juce::TextButton::mouseDown(e);
+            else if (onMenu) onMenu();
+        }
+    } recordButton_;
+    bool wasRecording_ = false;
+    void toggleRecording();
+    juce::TooltipWindow tooltips_{this};
     PerformanceMeter meters_;
     ScopeComponent scope_;
     FavoritesBar favorites_;
@@ -696,6 +739,7 @@ private:
     PhraseSamplerPanel phraseSamplerPanel_;
     SamplePanel samplePanel_;
     PerformancePanel performancePanel_;
+    RhythmPanel rhythmPanel_;
     PianoKeyboard keyboard_;
 
     // Waveform oscilloscope
@@ -725,7 +769,8 @@ private:
 
     void timerCallback() override;
     void handleMidiCC(int ccNumber, float value);
-    void showPresetBrowser();
+    void showPresetBrowser(bool forSecondSound = false);
+    bool choosingSecondSound_ = false; // what the open browser is for
     void showSetlistMode();
     void loadFavoritePreset(int index);
     void loadPresetByIndex(int index);

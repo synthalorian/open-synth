@@ -32,7 +32,7 @@ Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for 
 ### Modulation
 - **LFO** with seven waveforms, routable to pitch, filter or volume
 - **Pitch bend**, mod wheel, aftertouch, polyphonic aftertouch
-- **Arpeggiator** with 8 patterns, octave range, swing, gate, and hold
+- **Arpeggiator** with 20 patterns, octave range, swing, gate, and hold
 
 ### Effects (MFX Chain)
 4-slot series effects engine with 22 processor types:
@@ -58,11 +58,12 @@ Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for 
 ### Performance & Workflow
 - **16-part multitimbral** — full MIDI channel separation
 - **Voice allocation**: polyphonic, monophonic, legato, unison modes
-- **Drum kit** with 8 preset kits and rhythm pattern player
+- **Split and Dual** — two complete sounds at once, each with its own effects and level
+- **Rhythm section** — 42 rhythms with variations and fills on 18 drum kits, synced to the host
 - **User preset manager** — save/load with categories
 - **Setlist mode** — chain presets for live performance
 - **MIDI learn** on all parameters
-- **Audio recording** built-in
+- **Recording** to WAV and MIDI files
 - **CPU load meter** and oscilloscope
 
 ## Demo

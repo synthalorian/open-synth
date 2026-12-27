@@ -31,6 +31,8 @@ struct OpenSynthProcessor::Params {
     P arpEnabled, arpPattern, arpTempo, arpGate, arpSwing, arpOctave;
     P realismBodyType, realismBodyMix, realismClickMix, realismSympatheticMix, realismAttackCurve, realismBrightnessSens;
     P mpeEnabled, mpeZone, mpeBendRange;
+    P perfUpperLevel, perfLowerLevel, perfLowerOctave;
+    P rhythmOn, rhythmPattern, rhythmVariation, rhythmKit, rhythmLevel, rhythmTempo, rhythmFillEvery;
 
     explicit Params(juce::AudioProcessorValueTreeState& s)
     {
@@ -67,6 +69,10 @@ struct OpenSynthProcessor::Params {
         realismClickMix = get("realismClickMix"); realismSympatheticMix = get("realismSympatheticMix");
         realismAttackCurve = get("realismAttackCurve"); realismBrightnessSens = get("realismBrightnessSens");
         mpeEnabled = get("mpeEnabled"); mpeZone = get("mpeZone"); mpeBendRange = get("mpeBendRange");
+        perfUpperLevel = get("perfUpperLevel"); perfLowerLevel = get("perfLowerLevel"); perfLowerOctave = get("perfLowerOctave");
+        rhythmOn = get("rhythmOn"); rhythmPattern = get("rhythmPattern"); rhythmVariation = get("rhythmVariation");
+        rhythmKit = get("rhythmKit"); rhythmLevel = get("rhythmLevel"); rhythmTempo = get("rhythmTempo");
+        rhythmFillEvery = get("rhythmFillEvery");
         seen.resize(all.size());
     }
 
@@ -308,11 +314,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenSynthProcessor::createPa
     layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Waveform", 3}, "LFO Waveform", 0, 6, 0));
     layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"lfo1Target", 3}, "LFO Target", 0, 3, 0)); // 0 = none
 
+    // Second sound (split and dual)
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"perfUpperLevel", 4}, "Sound 1 Level",
+                                                           juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"perfLowerLevel", 4}, "Sound 2 Level",
+                                                           juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.0f));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"perfLowerOctave", 4}, "Sound 2 Octave", -3, 3, 0));
+
+    // Rhythm. The lists have room to grow without moving automation.
+    const auto named = [](std::function<const char*(int)> name) {
+        return juce::AudioParameterIntAttributes().withStringFromValueFunction([name](int v, int) { return juce::String(name(v)); });
+    };
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"rhythmOn", 4}, "Rhythm", false));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"rhythmPattern", 4}, "Rhythm Pattern", 0, 127, 0, named([](int v) {
+        const auto& list = getRhythms();
+        return list[std::min(static_cast<size_t>(std::max(0, v)), list.size() - 1)].name;
+    })));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"rhythmVariation", 4}, "Rhythm Variation", 0, 1, 0,
+                                                         named([](int v) { return v == 0 ? "A" : "B"; })));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"rhythmKit", 4}, "Drum Kit", 0, 63, 0,
+                                                         named([](int v) { return getDrumKitName(std::min(v, kNumDrumKits - 1)); })));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"rhythmLevel", 4}, "Rhythm Level",
+                                                           juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.6f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"rhythmTempo", 4}, "Rhythm Tempo",
+                                                           juce::NormalisableRange<float>(20.0f, 300.0f, 0.1f), 118.0f, "BPM"));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"rhythmFillEvery", 4}, "Rhythm Fill Every", 0, 16, 0,
+                                                         juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                             return v == 0 ? juce::String("Off") : juce::String(v) + " bars";
+                                                         })));
+
     return layout;
 }
 
 void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    if (recorder_.isRecording() && recorder_.sampleRate() != sampleRate)
+        recorder_.stop(); // a file has one sample rate; what was recorded is kept
     {
         const juce::SpinLock::ScopedLockType lock(modernLock_);
         synth_.prepare(sampleRate, samplesPerBlock);
@@ -326,6 +363,16 @@ void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     }
     preparedSampleRate_ = sampleRate;
     preparedBlockSize_ = samplesPerBlock;
+    rhythm_.prepare(sampleRate);
+    firstMidi_.ensureSize(2048);
+    firstGain_ = secondGain_ = -1.0f;
+    secondMidi_.ensureSize(2048);
+    secondBuffer_.setSize(2, std::max(1, samplesPerBlock));
+    if (second_ != nullptr)
+    {
+        second_->setPlayConfigDetails(0, 2, sampleRate, samplesPerBlock);
+        second_->prepareToPlay(sampleRate, samplesPerBlock);
+    }
     // A classic engine always starts as 2.2.0 did: created at prepare time.
     if (getEngineMode() == EngineMode::Classic220 || classic_ != nullptr)
         rebuildClassicEngine();
@@ -373,6 +420,7 @@ void OpenSynthProcessor::updateEffectTypes()
 void OpenSynthProcessor::releaseResources()
 {
     synth_.reset();
+    if (second_ != nullptr) second_->releaseResources();
 }
 
 template <typename Wrapper>
@@ -411,10 +459,12 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     w.setMasterVolume(*p.masterVolume);
 
     // Performance mode (split / layer / transpose)
-    w.setSplitEnabled(*p.perfSplitEnabled > 0.5f);
+    // With a second sound the keys are shared out in routeMidi() instead.
+    const bool own = !isSecond_ && !hasSecond_.load(std::memory_order_acquire);
+    w.setSplitEnabled(own && *p.perfSplitEnabled > 0.5f);
     w.setSplitPoint(static_cast<int>(*p.perfSplitPoint));
-    w.setLayerEnabled(*p.perfLayerEnabled > 0.5f);
-    w.setTranspose(static_cast<int>(*p.perfTranspose));
+    w.setLayerEnabled(own && *p.perfLayerEnabled > 0.5f);
+    w.setTranspose(isSecond_ ? 0 : static_cast<int>(*p.perfTranspose));
 
     // FX slots
     for (int slot = 0; slot < 3; ++slot)
@@ -439,7 +489,7 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     // Arpeggiator
     w.setArpEnabled(*p.arpEnabled > 0.5f);
     w.setArpPattern(static_cast<int>(*p.arpPattern));
-    w.setArpTempo(*p.arpTempo);
+    w.setArpTempo(tempo_ > 0.0f ? tempo_ : p.arpTempo->load());
     w.setArpGate(*p.arpGate);
     w.setArpSwing(*p.arpSwing);
     w.setArpOctaveRange(static_cast<int>(*p.arpOctave));
@@ -456,6 +506,57 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     w.setMpeEnabled(*p.mpeEnabled > 0.5f);
     w.setMpeZone(static_cast<int>(*p.mpeZone));
     w.setMpeBendRange(*p.mpeBendRange);
+}
+
+// Splits the block's events into firstMidi_ and secondMidi_. A key that is let
+// go is let go where it was pressed, whatever was changed in between.
+void OpenSynthProcessor::routeMidi(const juce::MidiBuffer& midi)
+{
+    enum : juce::uint8 { First = 1, Second = 2 };
+    const auto& p = *params_;
+    const bool layer = *p.perfLayerEnabled > 0.5f, split = *p.perfSplitEnabled > 0.5f;
+    const int splitPoint = static_cast<int>(*p.perfSplitPoint);
+    const int transpose = static_cast<int>(*p.perfTranspose);
+    const int shift = transpose + 12 * static_cast<int>(*p.perfLowerOctave);
+
+    firstMidi_.clear();
+    secondMidi_.clear();
+    for (const auto event : midi)
+    {
+        const auto message = event.getMessage();
+        if (!message.isNoteOnOrOff())
+        {
+            firstMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
+            secondMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
+            if (message.isAllNotesOff() || message.isAllSoundOff())
+                routes_ = {};
+            continue;
+        }
+
+        const int note = message.getNoteNumber();
+        auto& held = routes_[static_cast<size_t>(message.getChannel() - 1)][static_cast<size_t>(note)];
+        if (message.isNoteOn())
+        {
+            // The octave can change while a key is held, so the note that the
+            // second sound was given is kept with the key.
+            const auto to = layer ? First | Second
+                          : split && juce::jlimit(0, 127, note + transpose) < splitPoint ? Second : First;
+            held.sounds = static_cast<juce::uint8>(to);
+            held.note = static_cast<juce::uint8>(juce::jlimit(0, 127, note + shift));
+        }
+        // Pressed before the second sound was loaded: the first one has it.
+        const auto to = held.sounds != 0 ? held.sounds : static_cast<juce::uint8>(First);
+        if (to & First)
+            firstMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
+        if (to & Second)
+        {
+            auto shifted = message;
+            shifted.setNoteNumber(held.note);
+            secondMidi_.addEvent(shifted, event.samplePosition);
+        }
+        if (message.isNoteOff())
+            held = {};
+    }
 }
 
 void OpenSynthProcessor::updateMeters(const juce::AudioBuffer<float>& buffer, int voices, float cpu)
@@ -484,6 +585,20 @@ std::vector<float> OpenSynthProcessor::getScopeBuffer() const
     return std::vector<float>(scopeBuffer_.begin(), scopeBuffer_.begin() + scopeFrames_ * 2);
 }
 
+// Leaves everything below 0.7 as it is and rounds off what is above, so that
+// sounds and drums together never clip hard.
+static void softCeiling(juce::AudioBuffer<float>& buffer)
+{
+    constexpr float knee = 0.7f, room = 1.0f - knee;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* data = buffer.getWritePointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (const float level = std::abs(data[i]); level > knee)
+                data[i] = std::copysign(knee + room * std::tanh((level - knee) / room), data[i]);
+    }
+}
+
 void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -504,6 +619,29 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
+    recorder_.addMidi(midiMessages);
+
+    if (!isSecond_)
+    {
+        hostClock_ = {};
+        if (auto* playHead = getPlayHead())
+            if (const auto position = playHead->getPosition())
+                if (position->getIsPlaying() && position->getPpqPosition().hasValue())
+                    hostClock_ = {true, *position->getPpqPosition(), position->getBpm().orFallback(120.0)};
+        // One tempo: the arpeggiator follows the rhythm while it runs.
+        tempo_ = !rhythm_.isRunning() ? 0.0f
+               : hostClock_.playing ? juce::jlimit(20.0f, 300.0f, static_cast<float>(hostClock_.bpm)) : params_->rhythmTempo->load();
+    }
+
+    // With a second sound loaded, each key goes to the sounds it belongs to.
+    const juce::SpinLock::ScopedTryLockType secondLock(secondLock_);
+    OpenSynthProcessor* const second = secondLock.isLocked() ? second_.get() : nullptr;
+    if (second != nullptr)
+        routeMidi(midiMessages);
+    const juce::MidiBuffer& firstMidi = second != nullptr ? firstMidi_ : midiMessages;
+    int voices = 0;
+    float cpu = 0.0f;
+
     if (getEngineMode() == EngineMode::Classic220)
     {
         // 2.2.0 behaviour: same parameter order as that release, no pulse
@@ -511,9 +649,10 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         const juce::SpinLock::ScopedTryLockType lock(classicLock_);
         if (lock.isLocked() && classic_ != nullptr)
         {
-            classicGrid_.render(*classic_, buffer, midiMessages, params_->changed(),
+            classicGrid_.render(*classic_, buffer, firstMidi, params_->changed(),
                                 [this] { pushCommonParameters(*classic_); });
-            updateMeters(buffer, classic_->getActiveVoiceCount(), classic_->getCpuLoad());
+            voices = classic_->getActiveVoiceCount();
+            cpu = classic_->getCpuLoad();
         }
         else
         {
@@ -547,8 +686,9 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
                 }
             }
 
-            synth_.render(buffer, midiMessages);
-            updateMeters(buffer, synth_.getActiveVoiceCount(), synth_.getCpuLoad());
+            synth_.render(buffer, firstMidi);
+            voices = synth_.getActiveVoiceCount();
+            cpu = synth_.getCpuLoad();
         }
         else
         {
@@ -556,7 +696,8 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
-    // Output limiter
+    // Output limiter. It belongs to one sound: the second has its own, so both
+    // sound as they do alone, and drums do not push them down.
     if (limiterNeedsReset_.exchange(false, std::memory_order_acq_rel))
         outputLimiter_.reset();
     if (limiterEnabled_)
@@ -565,6 +706,43 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         juce::dsp::ProcessContextReplacing<float> context(block);
         outputLimiter_.process(context);
     }
+
+    if (second != nullptr)
+    {
+        const int n = buffer.getNumSamples();
+        secondBuffer_.setSize(2, n, false, false, true);
+        secondBuffer_.clear();
+        second->setNonRealtime(isNonRealtime());
+        second->limiterEnabled_ = limiterEnabled_;
+        second->tempo_ = tempo_ > 0.0f ? tempo_ : params_->arpTempo->load(std::memory_order_relaxed);
+        second->processBlock(secondBuffer_, secondMidi_);
+        voices += second->getActiveVoiceCount();
+        cpu += second->getCpuLoad();
+
+        // The master volume belongs to the first sound's patch; 0.8 is its
+        // normal setting. Following it here makes it the master of both.
+        const float firstGain = *params_->perfUpperLevel;
+        const float secondGain = *params_->perfLowerLevel * *params_->masterVolume / 0.8f;
+        if (secondGain_ < 0.0f) // nothing to fade from
+        {
+            firstGain_ = firstGain;
+            secondGain_ = secondGain;
+        }
+        for (int ch = 0; ch < std::min(2, buffer.getNumChannels()); ++ch)
+        {
+            buffer.applyGainRamp(ch, 0, n, firstGain_, firstGain);
+            buffer.addFromWithRamp(ch, 0, secondBuffer_.getReadPointer(ch), n, secondGain_, secondGain);
+        }
+        firstGain_ = firstGain;
+        secondGain_ = secondGain;
+    }
+    if (!isSecond_)
+    {
+        const bool drums = addRhythm(buffer);
+        if (limiterEnabled_ && (drums || second != nullptr))
+            softCeiling(buffer);
+    }
+    updateMeters(buffer, voices, cpu);
 
     // Push to waveform scope (lock-free, safe from audio thread)
     const juce::SpinLock::ScopedTryLockType waveformLock(waveformLock_);
@@ -630,6 +808,29 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             phraseSample.playing.store(false, std::memory_order_release);
         }
     }
+
+    recorder_.process(buffer); // what is heard, so last
+}
+
+// Returns whether drums can be heard.
+bool OpenSynthProcessor::addRhythm(juce::AudioBuffer<float>& buffer)
+{
+    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0) return false;
+    const auto& p = *params_;
+    RhythmMachine::Settings s;
+    s.on = *p.rhythmOn > 0.5f;
+    s.rhythm = static_cast<int>(*p.rhythmPattern);
+    s.variation = static_cast<int>(*p.rhythmVariation);
+    s.kit = static_cast<int>(*p.rhythmKit);
+    s.autoFill = static_cast<int>(*p.rhythmFillEvery);
+    s.level = *p.rhythmLevel;
+    s.tempo = *p.rhythmTempo;
+    return rhythm_.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), s, hostClock_);
+}
+
+bool OpenSynthProcessor::startRecording(const juce::File& folder)
+{
+    return recorder_.start(folder, preparedSampleRate_, rhythm_.isRunning() ? *params_->rhythmTempo : *params_->arpTempo);
 }
 
 void OpenSynthProcessor::handleMidiCC(int ccNumber, float value)
@@ -654,7 +855,7 @@ juce::AudioProcessorEditor* OpenSynthProcessor::createEditor()
     return new OpenSynthEditor(*this);
 }
 
-void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
+std::unique_ptr<juce::XmlElement> OpenSynthProcessor::soundToXml()
 {
     auto state = apvts_.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
@@ -666,6 +867,14 @@ void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
     xml->setAttribute("sample", patch_.sample);
     if (const auto zones = getZoneEdits(); zones.isNotEmpty())
         xml->setAttribute("zones", zones);
+    return xml;
+}
+
+void OpenSynthProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    auto xml = soundToXml();
+    if (const auto second = getSecondSound(); second.isNotEmpty())
+        xml->setAttribute("second", second);
     if (windowWidth_ > 0)
         xml->setAttribute("windowWidth", windowWidth_);
     copyXmlToBinary(*xml, destData);
@@ -678,7 +887,12 @@ static juce::ValueTree stateWithNewParameterDefaults(const juce::XmlElement& xml
 {
     auto state = juce::ValueTree::fromXml(xml);
     for (const auto& [id, value] : {std::pair{"osc1PulseWidth", 0.5f}, std::pair{"osc2PulseWidth", 0.5f},
-                                    std::pair{"lfo1Waveform", 0.0f}, std::pair{"lfo1Target", 0.0f}})
+                                    std::pair{"lfo1Waveform", 0.0f}, std::pair{"lfo1Target", 0.0f},
+                                    std::pair{"perfUpperLevel", 1.0f}, std::pair{"perfLowerLevel", 1.0f},
+                                    std::pair{"perfLowerOctave", 0.0f}, std::pair{"rhythmOn", 0.0f},
+                                    std::pair{"rhythmPattern", 0.0f}, std::pair{"rhythmVariation", 0.0f},
+                                    std::pair{"rhythmKit", 0.0f}, std::pair{"rhythmLevel", 0.6f},
+                                    std::pair{"rhythmTempo", 118.0f}, std::pair{"rhythmFillEvery", 0.0f}})
     {
         if (!state.getChildWithProperty("id", id).isValid())
         {
@@ -709,6 +923,25 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     if (xmlState == nullptr || !xmlState->hasTagName(apvts_.state.getType()))
         return;
 
+    if (getActiveEditor() == nullptr)
+        windowWidth_ = xmlState->getIntAttribute("windowWidth", windowWidth_);
+    setSecondSound(xmlState->getStringAttribute("second"));
+    // An opened project does not start drumming by itself: the rhythm waits
+    // for the host to play, or on its own for the button.
+    if (wrapperType == wrapperType_Standalone)
+        if (auto* on = xmlState->getChildByAttribute("id", "rhythmOn"))
+            on->setAttribute("value", 0.0);
+    rhythm_.waitForStart();
+    soundFromXml(*xmlState);
+    rhythm_.waitForStart();
+
+    // Hosts keep their own copy of the values: have them read again.
+    updateHostDisplay(ChangeDetails().withProgramChanged(true));
+}
+
+void OpenSynthProcessor::soundFromXml(juce::XmlElement& xml)
+{
+    auto* xmlState = &xml;
     setEngineMode(engineModeForState(*xmlState));
 
     PatchInfo patch;
@@ -720,11 +953,8 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     const auto sample = xmlState->getStringAttribute("sample");
     const auto zones = xmlState->getStringAttribute("zones");
 
-    if (getActiveEditor() == nullptr)
-        windowWidth_ = xmlState->getIntAttribute("windowWidth", windowWidth_);
-
     // The stamps describe the patch, they are not parameters.
-    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth", "zones"})
+    for (const auto* attribute : {"engine", "patchKind", "patchId", "patchName", "sample", "windowWidth", "zones", "second"})
         xmlState->removeAttribute(attribute);
     apvts_.replaceState(stateWithNewParameterDefaults(*xmlState));
 
@@ -734,9 +964,125 @@ void OpenSynthProcessor::setStateInformation(const void* data, int sizeInBytes)
     patch.sample = patch_.sample;
     patch_ = patch;
     hasPatch_ = true;
+}
 
-    // Hosts keep their own copy of the values: have them read again.
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
+// ── Second sound ─────────────────────────────────────────────────────────────
+
+std::unique_ptr<OpenSynthProcessor> OpenSynthProcessor::makeSecondSound()
+{
+    std::unique_ptr<OpenSynthProcessor> sound(new OpenSynthProcessor(SecondSoundTag{}));
+    if (preparedSampleRate_ > 0.0)
+    {
+        sound->setPlayConfigDetails(0, 2, preparedSampleRate_, preparedBlockSize_);
+        sound->prepareToPlay(preparedSampleRate_, preparedBlockSize_);
+    }
+    return sound;
+}
+
+void OpenSynthProcessor::publishSecondSound(std::unique_ptr<OpenSynthProcessor> sound)
+{
+    const bool loaded = sound != nullptr;
+    {
+        const juce::SpinLock::ScopedLockType lock(secondLock_);
+        std::swap(second_, sound);
+        hasSecond_.store(loaded, std::memory_order_release);
+    }
+    // the previous sound (now in `sound`) is freed here, outside the lock
+
+    // A sound that cannot be heard is no use: start with a split.
+    if (loaded && *params_->perfSplitEnabled < 0.5f && *params_->perfLayerEnabled < 0.5f)
+        if (auto* split = apvts_.getParameter("perfSplitEnabled"))
+            split->setValueNotifyingHost(1.0f);
+}
+
+bool OpenSynthProcessor::loadSecondFactoryPreset(int index)
+{
+    auto fresh = second_ == nullptr ? makeSecondSound() : nullptr;
+    if (!(fresh != nullptr ? *fresh : *second_).loadFactoryPreset(index))
+        return false;
+    if (fresh != nullptr)
+        publishSecondSound(std::move(fresh));
+    markProjectChanged();
+    return true;
+}
+
+bool OpenSynthProcessor::applySecondUserPreset(const UserPreset& preset)
+{
+    auto fresh = second_ == nullptr ? makeSecondSound() : nullptr;
+    auto first = preset; // of a preset with two sounds, its first
+    first.second = {};
+    if (!(fresh != nullptr ? *fresh : *second_).applyUserPreset(first))
+        return false;
+    if (fresh != nullptr)
+        publishSecondSound(std::move(fresh));
+    markProjectChanged();
+    return true;
+}
+
+void OpenSynthProcessor::clearSecondSound()
+{
+    if (second_ == nullptr) return;
+    publishSecondSound(nullptr);
+    markProjectChanged();
+}
+
+juce::String OpenSynthProcessor::getSecondSound()
+{
+    return second_ != nullptr ? second_->soundToXml()->toString(juce::XmlElement::TextFormat().singleLine().withoutHeader())
+                              : juce::String();
+}
+
+void OpenSynthProcessor::setSecondSound(const juce::String& text)
+{
+    auto xml = text.isNotEmpty() && !isSecond_ ? juce::parseXML(text) : nullptr;
+    if (xml == nullptr || !xml->hasTagName(apvts_.state.getType()))
+    {
+        if (second_ != nullptr) publishSecondSound(nullptr);
+        return;
+    }
+    auto sound = makeSecondSound();
+    sound->soundFromXml(*xml);
+    const juce::SpinLock::ScopedLockType lock(secondLock_);
+    std::swap(second_, sound);
+    hasSecond_.store(true, std::memory_order_release);
+}
+
+// How the two sounds are played together. Belongs to neither of them.
+static const char* const performanceParameters[] = {
+    "perfSplitPoint", "perfSplitEnabled", "perfLayerEnabled", "perfTranspose",
+    "perfUpperLevel", "perfLowerLevel", "perfLowerOctave"};
+// The rhythm keeps playing whatever sound is chosen.
+static const char* const rhythmParameters[] = {
+    "rhythmOn", "rhythmPattern", "rhythmVariation", "rhythmKit", "rhythmLevel", "rhythmTempo", "rhythmFillEvery"};
+
+// Puts this project's performance settings into another sound's state.
+void OpenSynthProcessor::keepPerformance(juce::XmlElement& sound) const
+{
+    std::vector<const char*> ids(std::begin(performanceParameters), std::end(performanceParameters));
+    ids.insert(ids.end(), std::begin(rhythmParameters), std::end(rhythmParameters));
+    for (const auto* id : ids)
+    {
+        auto* entry = sound.getChildByAttribute("id", id);
+        if (entry == nullptr)
+        {
+            entry = sound.createNewChildElement("PARAM");
+            entry->setAttribute("id", id);
+        }
+        entry->setAttribute("value", static_cast<double>(apvts_.getRawParameterValue(id)->load()));
+    }
+}
+
+void OpenSynthProcessor::swapSounds()
+{
+    if (second_ == nullptr) return;
+    auto first = soundToXml();
+    auto second = second_->soundToXml();
+    keepPerformance(*second);
+    if (auto* tempo = second->getChildByAttribute("id", "arpTempo")) // one tempo for both
+        tempo->setAttribute("value", static_cast<double>(params_->arpTempo->load()));
+    soundFromXml(*second);
+    second_->soundFromXml(*first);
+    updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
 }
 
 // ── Patch ───────────────────────────────────────────────────────────────────
@@ -871,8 +1217,24 @@ bool OpenSynthProcessor::loadFactoryPresetById(const juce::String& id)
 
 bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
 {
-    if (!UserPresetManager::applyPreset(preset, apvts_))
+    // A preset with two sounds replaces everything. One with a single sound
+    // becomes the first sound of a split or dual that is already set up.
+    auto wanted = preset;
+    if (preset.parameterValues.isObject())
+    {
+        wanted.parameterValues = preset.parameterValues.clone();
+        const auto keep = [this, &wanted](const char* id) {
+            if (auto* parameter = apvts_.getParameter(id))
+                wanted.parameterValues.getDynamicObject()->setProperty(id, parameter->getValue());
+        };
+        for (const auto* id : rhythmParameters) keep(id);
+        if (preset.second.isEmpty() && second_ != nullptr)
+            for (const auto* id : performanceParameters) keep(id);
+    }
+    if (!UserPresetManager::applyPreset(wanted, apvts_))
         return false;
+    if (preset.second.isNotEmpty())
+        setSecondSound(preset.second);
 
     if (preset.sample.isNotEmpty())
     {

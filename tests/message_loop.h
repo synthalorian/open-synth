@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>
 #include <functional>
 #include <memory>
+#include <vector>
 #if JUCE_MAC
 #include <CoreFoundation/CoreFoundation.h>
 #endif
@@ -39,4 +40,23 @@ inline bool runMessagesUntil(std::function<bool()> done, int timeoutMs)
     juce::MessageManager::getInstance()->runDispatchLoop();
    #endif
     return done();
+}
+
+// Run the message loop for a while, then carry on with the next step. The
+// loop can only be left once, so the steps are chained inside it. Returns
+// whether every step ran.
+inline bool runSteps(std::vector<std::function<void()>> steps, int pauseMs)
+{
+    auto queue = std::make_shared<std::vector<std::function<void()>>>(std::move(steps));
+    auto next = std::make_shared<std::function<void(size_t)>>();
+    auto finished = std::make_shared<bool>(false);
+    *next = [queue, next, finished, pauseMs](size_t i) {
+        if (i >= queue->size()) { *finished = true; return; }
+        (*queue)[i]();
+        juce::Timer::callAfterDelay(pauseMs, [next, i] { (*next)(i + 1); });
+    };
+    juce::MessageManager::callAsync([next] { (*next)(0); });
+    const bool ran = runMessagesUntil([finished] { return *finished; }, 60000);
+    *next = nullptr;
+    return ran;
 }
