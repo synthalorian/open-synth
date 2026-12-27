@@ -1,4 +1,7 @@
 #pragma once
+#include <array>
+#include <atomic>
+#include <map>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -370,6 +373,10 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
+    // What the buttons do, also for the computer keyboard.
+    void togglePlay();
+    void toggleVariation();
+
 private:
     OpenSynthProcessor& processor_;
     juce::TextButton playButton_, variationButton_, fillButton_;
@@ -581,14 +588,16 @@ public:
     void setSplitPoint(int note);
     void setShowSplit(bool show);
 
-    // Called from computer keyboard piano (Z-M, Q-U)
+    // Notes held on the computer keyboard or a MIDI keyboard
     void setKeyPressed(int note);
     void setKeyReleased(int note);
 
 private:
     OpenSynthProcessor& processor_;
     int hoveredNote_ = -1;
-    int pressedNote_ = -1;
+    int pressedNote_ = -1; // with the mouse
+    std::array<std::atomic<bool>, 128> held_{}; // set from the MIDI thread too
+    bool isPressed(int note) const { return pressedNote_ == note || held_[static_cast<size_t>(note)].load(); }
     int splitPoint_ = 60;
     bool showSplit_ = false;
 
@@ -676,6 +685,25 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SetlistOverlay)
 };
 
+// ── Shortcuts Overlay ─────────────────────────────────────────────────────
+// The map of the computer keyboard: the notes on a small piano, and the list
+// of shortcuts.
+class ShortcutsOverlay : public juce::Component {
+public:
+    struct Row { juce::String section, keys, what; };
+    ShortcutsOverlay(std::vector<Row> rows, std::function<int(int)> keyToNote);
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    std::vector<Row> rows_;
+    std::map<int, juce::String> noteKeys_; // note -> the keys that play it
+    juce::Label titleLabel_;
+    juce::TextButton closeButton_;
+
+    void paintPiano(juce::Graphics& g, juce::Rectangle<float> area) const;
+};
+
 // ── Main Editor ───────────────────────────────────────────────────────────
 class OpenSynthEditor : public juce::AudioProcessorEditor,
                          private juce::Timer,
@@ -684,6 +712,7 @@ public:
     explicit OpenSynthEditor(OpenSynthProcessor& proc);
     ~OpenSynthEditor() override
     {
+        releaseKeys(true); // nobody is left to end these notes
         processor_.setWaveformDisplay(nullptr); // the audio thread keeps running
         saveAppState();
     }
@@ -692,6 +721,7 @@ public:
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
+    void mouseDown(const juce::MouseEvent& e) override;
 
 private:
     OpenSynthProcessor& processor_;
@@ -707,6 +737,7 @@ private:
     juce::TextButton setlistButton_;
     juce::TextButton undoButton_;
     juce::TextButton redoButton_;
+    juce::TextButton shortcutsButton_;
     struct RecordButton : juce::TextButton
     {
         std::function<void()> onMenu;
@@ -753,9 +784,36 @@ private:
     // MIDI Learn
     MidiLearnManager midiLearnManager_;
 
-    // Keyboard tracking
-    std::unordered_set<int> heldKeys_;
-    static int keyToNote(int keyCode);
+    // Computer keyboard: plain keys play notes, shortcuts() does the rest.
+    // The same table fills the "?" page.
+    struct Shortcut
+    {
+        enum class With { Nothing, Shift, Command, CommandShift };
+        int key; // lower case
+        With with;
+        bool repeats; // while the key stays down
+        const char* section;
+        const char* keys; // as shown; empty to leave it out of the page
+        const char* what;
+        std::function<void(OpenSynthEditor&)> action;
+    };
+    static const std::vector<Shortcut>& shortcuts();
+    static int keyToNote(int key); // without the octave shift, -1 for none
+    std::map<int, int> heldKeys_;  // key -> the note it started, -1 for a shortcut
+    int keyOctave_ = 0;
+    float keyVelocity_ = 0.9f;
+    float volumeBeforeMute_ = 0.0f;
+    bool tookFocus_ = false;
+    ShortcutsOverlay shortcutsOverlay_;
+    void releaseKeys(bool all);
+    void panic();
+    void toggleParameter(const char* id, const juce::String& name);
+    void toggleMute();
+    void stepPreset(int by);
+    void shiftOctave(int by);
+    void changeVelocity(float by);
+    void swapSounds();
+    bool closeOverlays(); // true if one was open
 
     // Preset navigation
     int currentPresetIndex_ = 0;

@@ -8,10 +8,16 @@ All notable changes to Open Synth are documented here.
 - **Split and Dual with two full sounds.** Choose any preset as Sound 2 in the Performance panel. Split plays it below the split point, Dual plays both together. Each sound has its own engine, effects, samples and arpeggiator, its own level, and Sound 2 its own octave. Swap exchanges them, so the panels can edit either one. Projects and user presets keep both. Without a Sound 2, Split and Layer (now called Dual) work as before.
 - **Recording.** The Rec button records what you hear to a 24-bit WAV file, and the keys to a MIDI file next to it, in the `Open Synth` folder of your music folder. Right-click the button to open the folder.
 - **A rhythm section**: 42 rhythms in nine styles, each with variations A and B and two fills, on 18 drum kits, with its own tempo and level and an automatic fill every 2 to 16 bars. It follows the host while the host plays and runs on its own otherwise. While it runs, the arpeggiator uses its tempo. Changing sounds does not interrupt it.
+- **A full computer keyboard map.** Two rows play C3 to E5 with all black keys, with octave and velocity keys; the arpeggiator, rhythm, fill, recording, presets, split, dual and mute each have a key. Press `?` for the map.
 - New automatable parameters at the end of the list, so existing parameter indices do not change: `perfUpperLevel`, `perfLowerLevel`, `perfLowerOctave`, `rhythmOn`, `rhythmPattern`, `rhythmVariation`, `rhythmKit`, `rhythmLevel`, `rhythmTempo` and `rhythmFillEvery`.
 - `two_sounds_test`, `recording_test` and `rhythm_test`.
 
+### Changed
+- Computer keyboard: favorites moved from 1 to 8 to F1 to F8, the preset browser from P to Shift+P, mute from M to Shift+M, and the arpeggiator from Space to A. The old keys were in the way of notes.
+
 ### Fixed
+- The computer keyboard plays as soon as the app opens, works with Caps Lock on, and no longer leaves a note hanging when the window loses the keyboard or closes. Clicking a menu or button no longer takes the arrow keys away.
+- The on-screen piano shows every held key, not only the last one.
 - Messages such as "Preset Saved" and "Undo" are visible. They were drawn behind the panels.
 - The help texts of buttons are shown when the mouse rests on them.
 - The drum kit plays every tom, the open high conga and the shaker, uses the level each kit sets per drum, and closes an open hi-hat without a click.

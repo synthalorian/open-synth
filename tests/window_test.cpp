@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -353,6 +354,138 @@ int main(int argc, char** argv)
         std::printf("opening the window moved %d of %d restored parameters\n", moved, params.size());
         CHECK(moved == 0);
         CHECK(dst.getPatchInfo().id == src.getPatchInfo().id);
+    }
+
+    // The computer keyboard: notes, shortcuts, and nothing left hanging.
+    {
+        using Key = juce::KeyPress;
+        const auto shift = juce::ModifierKeys::shiftModifier, ctrl = juce::ModifierKeys::commandModifier;
+        OpenSynthProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 256);
+        proc.prepareToPlay(48000.0, 256);
+        CHECK(proc.loadFactoryPreset(10));
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditorIfNeeded());
+        const auto run = [&proc](int blocks = 1) {
+            juce::AudioBuffer<float> buffer(2, 256);
+            for (int i = 0; i < blocks; ++i)
+            {
+                juce::MidiBuffer midi;
+                buffer.clear();
+                proc.processBlock(buffer, midi);
+            }
+        };
+        // No real key is down, so telling the editor to look releases everything.
+        const auto release = [&] { editor->keyStateChanged(false); run(); };
+        const auto text = [&](char c, int mods = 0) {
+            const bool used = editor->keyPressed(Key(c, mods, (mods & ctrl) != 0 ? 0 : static_cast<juce::juce_wchar>(c)));
+            run();
+            return used;
+        };
+        const auto press = [&](int code, int mods = 0) {
+            const bool used = editor->keyPressed(Key(code, mods, 0));
+            release();
+            return used;
+        };
+        const auto value = [&proc](const char* id) { return proc.getParameters().getRawParameterValue(id)->load(); };
+
+        // What is played ends up in the MIDI file of a recording.
+        const auto folder = juce::File::createTempFile("keys");
+        CHECK(proc.startRecording(folder));
+        const juce::String keys("zsxdcvgbhnjm,l.;/q2w3er5t6y7ui9o0p");
+        for (const auto c : keys) { CHECK(text(static_cast<char>(c))); release(); }
+        CHECK(text(']')); CHECK(text('=')); CHECK(text('Z')); release(); // an octave up, harder, with Caps Lock
+        CHECK(text('['));
+        CHECK(text('q')); CHECK(text(',')); CHECK(text('q')); release();  // one note from two keys, and a repeat
+        CHECK(text('e')); CHECK(text(']')); release(); CHECK(text('['));  // the octave changes under a held key
+        const auto take = proc.stopRecording();
+        juce::MidiFile midi;
+        if (auto in = take.midi.createInputStream()) CHECK(midi.readFrom(*in));
+        std::vector<int> ons;
+        std::map<int, int> open;
+        float lastVelocity = 0.0f;
+        for (int t = 0; t < midi.getNumTracks(); ++t)
+            for (const auto* event : *midi.getTrack(t))
+            {
+                const auto& m = event->message;
+                if (m.isNoteOn()) { ons.push_back(m.getNoteNumber()); ++open[m.getNoteNumber()]; if (ons.size() == 35) lastVelocity = m.getFloatVelocity(); }
+                if (m.isNoteOff()) open[m.getNoteNumber()] = 0;
+            }
+        std::vector<int> expected;
+        for (int n = 48; n <= 64; ++n) expected.push_back(n);
+        for (int n = 60; n <= 76; ++n) expected.push_back(n);
+        for (int n : {60, 60, 60, 64}) expected.push_back(n);
+        CHECK(ons == expected);
+        CHECK(std::abs(lastVelocity - 1.0f) < 0.02f);
+        for (const auto& [note, count] : open) CHECK(count == 0);
+        folder.deleteRecursively();
+
+        // Shortcuts, each through the key only.
+        const auto flips = [&](const char* id, char c, int mods) {
+            const float before = value(id);
+            CHECK(text(c, mods));
+            CHECK(std::abs(value(id) - before) > 0.5f);
+            CHECK(text(c, mods)); // the key repeats while it is held
+            CHECK(std::abs(value(id) - before) > 0.5f);
+            release();
+            CHECK(text(c, mods));
+            release();
+            CHECK(std::abs(value(id) - before) < 0.5f);
+        };
+        flips("arpEnabled", 'a', 0);
+        flips("perfSplitEnabled", 'S', shift);
+        flips("perfLayerEnabled", 'D', shift);
+        flips("rhythmVariation", 'V', shift);
+        flips("rhythmOn", ' ', shift);
+        flips("rhythmOn", ' ', 0); // not in a host
+
+        const float volume = value("masterVolume");
+        CHECK(text('M', shift)); release();
+        CHECK(value("masterVolume") < 0.001f);
+        CHECK(text('M', shift)); release();
+        CHECK(std::abs(value("masterVolume") - volume) < 0.001f);
+
+        CHECK(press(Key::downKey) && proc.getPatchInfo().name == kFullPresets[11].name);
+        CHECK(press(Key::upKey) && proc.getPatchInfo().name == kFullPresets[10].name);
+        auto* bar = findFirst<FavoritesBar>(*editor, [](FavoritesBar&) { return true; });
+        CHECK(bar != nullptr);
+        bar->assignPresetIndex(7, 700);
+        CHECK(press(Key::F1Key + 7) && proc.getPatchInfo().name == kFullPresets[700].name);
+
+        auto* browser = findFirst<PresetBrowser>(*editor, [](PresetBrowser&) { return true; });
+        auto* setlist = findFirst<SetlistOverlay>(*editor, [](SetlistOverlay&) { return true; });
+        auto* help = findFirst<ShortcutsOverlay>(*editor, [](ShortcutsOverlay&) { return true; });
+        CHECK(browser != nullptr && setlist != nullptr && help != nullptr);
+        const auto opens = [&](juce::Component& page, char c) {
+            CHECK(text(c, shift)); release();
+            CHECK(page.isVisible());
+            CHECK(press(Key::escapeKey));
+            CHECK(!page.isVisible());
+        };
+        opens(*browser, 'P');
+        opens(*browser, 'C');
+        opens(*setlist, 'L');
+        opens(*help, '?');
+        CHECK(proc.loadSecondFactoryPreset(1500));
+        CHECK(text('X', shift)); release();
+        CHECK(proc.getPatchInfo().name == kFullPresets[1500].name);
+        proc.clearSecondSound();
+
+        // Escape ends notes that no key holds, as from a stuck pedal or cable.
+        CHECK(proc.loadFactoryPreset(10));
+        proc.injectMidiMessage(juce::MidiMessage::noteOn(1, 60, 0.9f));
+        run(4);
+        CHECK(proc.getActiveVoiceCount() > 0);
+        CHECK(press(Key::escapeKey));
+        run(400);
+        CHECK(proc.getActiveVoiceCount() == 0);
+
+        // Left to the host: its own shortcuts, and keys without a meaning.
+        for (char c : {'s', 'r', 'p', 'c', 'q'}) CHECK(!text(c, ctrl));
+        CHECK(!text('Q', shift));
+        CHECK(!text('k'));
+        CHECK(!editor->keyPressed(Key('z', juce::ModifierKeys::altModifier, 'z')));
+        proc.editorBeingDeleted(editor.get());
+        editor.reset();
     }
 
     // ── Audio keeps running while windows open and close ───────────────
