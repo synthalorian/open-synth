@@ -1047,7 +1047,7 @@ void PresetBrowser::paintListBoxItem(int rowNumber, juce::Graphics& g, int width
 
     g.setColour(SynthColors::textDim());
     g.setFont(juce::Font(juce::FontOptions(10.0f)));
-    g.drawText(category, b.reduced(8, 2), juce::Justification::centredRight, true);
+    g.drawText(prettifyCategory(category), b.reduced(8, 2), juce::Justification::centredRight, true);
 }
 
 void PresetBrowser::selectedRowsChanged(int lastRowSelected)
@@ -1417,6 +1417,11 @@ void PianoKeyboard::mouseDown(const juce::MouseEvent& e)
 
 void PianoKeyboard::mouseUp(const juce::MouseEvent&)
 {
+    releaseMouseNote();
+}
+
+void PianoKeyboard::releaseMouseNote()
+{
     if (pressedNote_ >= 0)
     {
         processor_.injectMidiMessage(juce::MidiMessage::noteOff(1, pressedNote_, 0.0f));
@@ -1553,7 +1558,7 @@ bool MidiLearnManager::handleMidiCC(int ccNumber, float value, juce::AudioProces
     if (it != ccToParam_.end()) {
         auto* param = apvts.getParameter(it->second);
         if (param != nullptr) {
-            param->setValueNotifyingHost(value / 127.0f);
+            param->setValueNotifyingHost(value);
         }
         return true;
     }
@@ -1786,16 +1791,23 @@ OpenSynthEditor::OpenSynthEditor(OpenSynthProcessor& proc)
     // Setlist overlay
     setlistOverlay_.onSlotSelected = [this](int slotIndex) {
         juce::String name = setlistOverlay_.getSlotPresetName(slotIndex);
-        if (name.isNotEmpty()) {
-            // Find preset by name in full library
-            for (int i = 0; i < kNumFullPresets; ++i) {
-                if (juce::String(kFullPresets[i].name) == name) {
-                    loadPresetByIndex(i);
-                    setlistOverlay_.setVisible(false);
-                    break;
-                }
+        if (name.isEmpty() || name == "Empty") return;
+        for (int i = 0; i < kNumFullPresets; ++i) {
+            if (juce::String(kFullPresets[i].name) == name) {
+                loadPresetByIndex(i);
+                setlistOverlay_.setVisible(false);
+                return;
             }
         }
+        for (const auto& preset : userPresetManager_.getUserPresets()) {
+            if (preset.name == name) {
+                processor_.applyUserPreset(preset);
+                showCurrentPatch();
+                setlistOverlay_.setVisible(false);
+                return;
+            }
+        }
+        showUndoFeedback("There is no preset called " + name + " any more");
     };
     setlistOverlay_.onSlotAssigned = [this](int slotIndex) {
         juce::String currentName = titleLabel_.getText();
@@ -2085,7 +2097,12 @@ void OpenSynthEditor::openDefaultMidiInput()
 void OpenSynthEditor::handleIncomingMidiMessage(juce::MidiInput* source, const juce::MidiMessage& message)
 {
     juce::ignoreUnused(source);
+    receiveMidi(message);
+}
 
+void OpenSynthEditor::receiveMidi(const juce::MidiMessage& message)
+{
+    // Everything is played on channel 1, as the piano on the screen is.
     if (message.isNoteOn())
     {
         int note = message.getNoteNumber();
@@ -2101,14 +2118,15 @@ void OpenSynthEditor::handleIncomingMidiMessage(juce::MidiInput* source, const j
     else if (message.isController())
     {
         handleMidiCC(message.getControllerNumber(), message.getControllerValue() / 127.0f);
+        processor_.injectMidiMessage(juce::MidiMessage::controllerEvent(1, message.getControllerNumber(), message.getControllerValue()));
     }
     else if (message.isPitchWheel())
     {
-        processor_.injectMidiMessage(message);
+        processor_.injectMidiMessage(juce::MidiMessage::pitchWheel(1, message.getPitchWheelValue()));
     }
-    else if (message.isSustainPedalOn() || message.isSustainPedalOff())
+    else if (message.isChannelPressure())
     {
-        processor_.injectMidiMessage(message);
+        processor_.injectMidiMessage(juce::MidiMessage::channelPressureChange(1, message.getChannelPressureValue()));
     }
 }
 
@@ -2132,10 +2150,14 @@ void OpenSynthEditor::timerCallback()
                                               : juce::String("Rec"));
         recordButton_.setColour(juce::TextButton::buttonColourId, recording ? SynthColors::danger() : SynthColors::card());
         recordButton_.setColour(juce::TextButton::textColourOffId, recording ? SynthColors::text() : SynthColors::danger());
+        if (wasRecording_ && !recording && !stoppedRecording_)
+            showUndoFeedback("Recording ended: the sample rate changed. Saved in Music/Open Synth");
+        stoppedRecording_ = false;
         wasRecording_ = recording;
     }
 
-    performancePanel_.showSecondSound(processor_.getSecondPatchInfo().name);
+    const auto second = processor_.getSecondPatchInfo().name;
+    performancePanel_.showSecondSound(processor_.hasSecondSound() && second.isEmpty() ? juce::String("Sound 2") : second);
 
     // Push audio buffer to scope
     auto buffer = processor_.getScopeBuffer();
@@ -2299,6 +2321,7 @@ void OpenSynthEditor::toggleRecording()
             showUndoFeedback("Cannot record: no audio, or no access to the Music folder");
         return;
     }
+    stoppedRecording_ = true;
     const auto take = processor_.stopRecording();
     if (take.complete)
         showUndoFeedback("Saved in Music/Open Synth");
@@ -3514,7 +3537,12 @@ void RhythmPanel::timerCallback()
     };
     show(patternBox_, std::min(value("rhythmPattern"), static_cast<int>(getRhythms().size()) - 1) + 1);
     show(kitBox_, std::min(value("rhythmKit"), kNumDrumKits - 1) + 1);
-    show(fillEveryBox_, value("rhythmFillEvery") + 1);
+    // A project or the host can ask for a number that is not in the menu.
+    const int fillEvery = value("rhythmFillEvery");
+    if (fillEveryBox_.indexOfItemId(fillEvery + 1) >= 0)
+        show(fillEveryBox_, fillEvery + 1);
+    else if (!fillEveryBox_.isPopupActive())
+        fillEveryBox_.setText(fillEvery == 1 ? juce::String("1 bar") : juce::String(fillEvery) + " bars", juce::dontSendNotification);
 
     auto& machine = processor_.getRhythmMachine();
     const bool on = value("rhythmOn") != 0;
@@ -4119,10 +4147,11 @@ void SetlistOverlay::assignPresetToSlot(int slotIndex, const juce::String& prese
 {
     if (slotIndex >= 0 && slotIndex < kNumSlots)
     {
-        slotPresetNames_[slotIndex] = presetName.isEmpty() ? "Empty" : presetName;
+        const bool empty = presetName.isEmpty() || presetName == "Empty";
+        slotPresetNames_[slotIndex] = empty ? juce::String("Empty") : presetName;
         slotButtons_[slotIndex].setButtonText(juce::String(slotIndex + 1) + ": " + slotPresetNames_[slotIndex]);
         slotButtons_[slotIndex].setColour(juce::TextButton::textColourOffId,
-            presetName.isEmpty() ? SynthColors::textDim() : SynthColors::neonYellow());
+            empty ? SynthColors::textDim() : SynthColors::neonYellow());
     }
 }
 

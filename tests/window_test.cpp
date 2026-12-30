@@ -11,6 +11,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "message_loop.h"
 #include "plugin_editor.h"
+#include "synth_engine.h"
 #include "plugin_processor.h"
 #include "fx_engine.h"
 #include "arpeggiator.h"
@@ -484,8 +485,56 @@ int main(int argc, char** argv)
         CHECK(!text('Q', shift));
         CHECK(!text('k'));
         CHECK(!editor->keyPressed(Key('z', juce::ModifierKeys::altModifier, 'z')));
+
+        // The window closes while the mouse holds a key of the piano.
+        auto* piano = findFirst<PianoKeyboard>(*editor, [](PianoKeyboard&) { return true; });
+        CHECK(piano != nullptr);
+        if (piano != nullptr)
+        {
+            const auto at = piano->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent down(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier,
+                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, piano, piano, now, at, now, 1, false);
+            static_cast<juce::Component*>(piano)->mouseDown(down);
+            run(4);
+            CHECK(proc.getActiveVoiceCount() > 0);
+        }
         proc.editorBeingDeleted(editor.get());
         editor.reset();
+        run(2000);
+        CHECK(proc.getActiveVoiceCount() == 0);
+    }
+
+    // ── A MIDI keyboard of the app: its pedal and wheels count ─────────
+    {
+        OpenSynthProcessor proc;
+        proc.setPlayConfigDetails(0, 2, 48000.0, 256);
+        proc.prepareToPlay(48000.0, 256);
+        CHECK(proc.loadFactoryPreset(10));
+        for (const auto& [id, value] : {std::pair{"ampSustain", 0.8f}, std::pair{"ampRelease", 20.0f}})
+            if (auto* p = proc.getParameters().getParameter(id)) p->setValueNotifyingHost(p->convertTo0to1(value));
+        std::unique_ptr<juce::AudioProcessorEditor> window(proc.createEditorIfNeeded());
+        auto* editor = dynamic_cast<OpenSynthEditor*>(window.get());
+        CHECK(editor != nullptr);
+        const auto send = [&](const juce::MidiMessage& m, int blocks) {
+            if (editor != nullptr) editor->receiveMidi(m);
+            juce::AudioBuffer<float> buffer(2, 256);
+            juce::MidiBuffer none;
+            for (int i = 0; i < blocks; ++i) { buffer.clear(); proc.processBlock(buffer, none); }
+        };
+        send(juce::MidiMessage::controllerEvent(3, 64, 127), 1);
+        send(juce::MidiMessage::noteOn(3, 60, 0.8f), 4);
+        send(juce::MidiMessage::noteOff(3, 60), 200);
+        CHECK(proc.getActiveVoiceCount() > 0); // the pedal holds it
+        send(juce::MidiMessage::controllerEvent(3, 64, 0), 2000);
+        CHECK(proc.getActiveVoiceCount() == 0);
+        send(juce::MidiMessage::noteOn(3, 60, 0.8f), 4);
+        send(juce::MidiMessage::allNotesOff(3), 2000);
+        CHECK(proc.getActiveVoiceCount() == 0);
+        send(juce::MidiMessage::controllerEvent(3, 1, 127), 1);
+        CHECK(proc.getSynth().getEngine()->part(0).modWheel > 0.9f);
+        proc.editorBeingDeleted(window.get());
+        window.reset();
     }
 
     // ── Audio keeps running while windows open and close ───────────────

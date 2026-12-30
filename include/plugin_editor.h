@@ -401,7 +401,7 @@ public:
     std::function<void()> onChooseSecondSound, onSwapSounds, onClearSecondSound;
 
     // The name on the "Sound 2" button; empty when there is no second sound.
-    void showSecondSound(const juce::String& name);
+    void showSecondSound(const juce::String& name); // "" = there is none
 
 private:
     juce::AudioProcessorValueTreeState& apvts_;
@@ -578,6 +578,7 @@ private:
 class PianoKeyboard : public juce::Component {
 public:
     explicit PianoKeyboard(OpenSynthProcessor& processor);
+    ~PianoKeyboard() override { releaseMouseNote(); } // nobody is left to end it
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -601,6 +602,7 @@ private:
     int splitPoint_ = 60;
     bool showSplit_ = false;
 
+    void releaseMouseNote();
     int getNoteAtPosition(juce::Point<int> pos) const;
     bool isBlackKey(int note) const;
     juce::Rectangle<float> getWhiteKeyRect(int note) const;
@@ -723,6 +725,9 @@ public:
     bool keyStateChanged(bool isKeyDown) override;
     void mouseDown(const juce::MouseEvent& e) override;
 
+    // A message of the MIDI keyboard that the app itself listens to.
+    void receiveMidi(const juce::MidiMessage& message);
+
 private:
     OpenSynthProcessor& processor_;
 
@@ -747,7 +752,7 @@ private:
             else if (onMenu) onMenu();
         }
     } recordButton_;
-    bool wasRecording_ = false;
+    bool wasRecording_ = false, stoppedRecording_ = false;
     void toggleRecording();
     juce::TooltipWindow tooltips_{this};
     PerformanceMeter meters_;
