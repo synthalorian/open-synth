@@ -3,6 +3,8 @@
 #include "engine_mode.h"
 #include "preset_library_full.h"
 #include <string>
+#include <unordered_map>
+#include <vector>
 #include "synth_engine.h"
 #include "sample_player.h"
 #include <juce_core/juce_core.h>
@@ -167,7 +169,17 @@ juce::File getSampleManifestPath(const char* id)
     return exeDir.getChildFile("samples/manifests").getChildFile(fileName);
 }
 
-// Legacy single-sample fallback when a preset has no loadable manifest.
+// Legacy single-sample fallback when a preset has no loadable manifest:
+// samples/<category>/<name>.wav next to the program.
+static juce::File legacySampleFile(const PresetData& p)
+{
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getParentDirectory()
+        .getChildFile("samples")
+        .getChildFile(p.category)
+        .getChildFile(juce::String(p.name).replaceCharacter(' ', '_') + ".wav");
+}
+
 static void loadSampleForPreset(const PresetData& p, SamplePlayer& player)
 {
     // Use the preset's sampleManifestId if available
@@ -181,14 +193,7 @@ static void loadSampleForPreset(const PresetData& p, SamplePlayer& player)
         }
     }
 
-    // Fallback: try legacy path samples/<category>/<name>.wav
-    juce::File sampleDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-                               .getParentDirectory()
-                               .getChildFile("samples")
-                               .getChildFile(p.category);
-    juce::String safeName = juce::String(p.name).replaceCharacter(' ', '_');
-    juce::File sampleFile = sampleDir.getChildFile(safeName + ".wav");
-
+    const juce::File sampleFile = legacySampleFile(p);
     if (sampleFile.existsAsFile()) {
         player.clear();
         player.loadSample(sampleFile.getFullPathName().toStdString(), 60, 0, 127);
@@ -262,6 +267,53 @@ int findFactoryPresetIndex(const juce::String& id)
         if (wanted == kFullPresets[i].id)
             return i;
     return -1;
+}
+
+// Everything applyPresetToAPVTS() and buildSamplePlayerForPreset() take from a
+// preset, as text. tests/preset_repeats_test.cpp holds the two together.
+static std::string whatIsLoaded(const PresetData& p)
+{
+    std::string key;
+    const auto add = [&key](auto... values) {
+        const float all[] = {static_cast<float>(values)...};
+        for (float v : all)
+        {
+            v += 0.0f; // -0 is 0
+            key.append(reinterpret_cast<const char*>(&v), sizeof v);
+        }
+    };
+    add(p.osc1Waveform, p.osc1Octave, p.osc1Detune, p.osc1Volume, p.osc1PulseWidth);
+    add(p.osc2Waveform, p.osc2Octave, p.osc2Detune, p.osc2Volume, p.osc2PulseWidth, p.oscMix);
+    add(p.filterCutoff, p.filterResonance, p.filterEnvAmount, p.filterDrive);
+    add(p.ampAttack, p.ampDecay, p.ampSustain, p.ampRelease);
+    add(p.filterAttack, p.filterDecay, p.filterSustain, p.filterRelease);
+    add(p.lfo1Rate, p.lfo1Depth, p.lfo1Waveform, p.lfo1Target);
+    add(p.masterVolume, p.sampleMix);
+    for (int slot = 0; slot < 3; ++slot)
+    {
+        const auto* v = p.fxSlotParam[slot];
+        add(p.fxSlotEnabled[slot], p.fxSlotType[slot], v[0], v[1], v[2], v[3]);
+    }
+    add(p.arpEnabled, p.arpPattern, p.arpTempo, p.arpGate, p.arpSwing, p.arpOctave);
+    if (p.sampleMix > 0.0f)
+    {
+        key += p.sampleManifestId;
+        if (const auto file = legacySampleFile(p); file.existsAsFile())
+            key += "/" + file.getFullPathName().toStdString();
+    }
+    return key;
+}
+
+int firstPresetLike(int index)
+{
+    static const std::vector<int> first = [] {
+        std::vector<int> result(static_cast<size_t>(kNumFullPresets));
+        std::unordered_map<std::string, int> seen;
+        for (int i = 0; i < kNumFullPresets; ++i)
+            result[static_cast<size_t>(i)] = seen.emplace(whatIsLoaded(kFullPresets[i]), i).first->second;
+        return result;
+    }();
+    return index >= 0 && index < kNumFullPresets ? first[static_cast<size_t>(index)] : -1;
 }
 
 void applyPresetToAPVTS(const PresetData& p, juce::AudioProcessorValueTreeState& apvts)

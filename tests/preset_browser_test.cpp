@@ -2,7 +2,9 @@
 // loaded-instrument state. Runs headless (no desktop peers created).
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "plugin_editor.h"
+#include "preset_data.h"
 #include "preset_library_full.h"
+#include <set>
 
 using namespace opensynth;
 
@@ -26,13 +28,15 @@ static bool categoryMatches(const char* presetCategory, const juce::String& filt
     return (" " + cat + " ").contains(" " + filter.toLowerCase() + " ");
 }
 
+// Presets that load the same are shown once. tests/preset_repeats_test.cpp
+// checks which ones that are.
 static int countFactoryPresetsInCategory(const juce::String& filter)
 {
-    int count = 0;
+    std::set<int> different;
     for (int i = 0; i < kNumFullPresets; ++i)
         if (categoryMatches(kFullPresets[i].category, filter))
-            ++count;
-    return count;
+            different.insert(firstPresetLike(i));
+    return (int) different.size();
 }
 
 int main()
@@ -43,7 +47,7 @@ int main()
     {
         PresetBrowser browser;
         browser.setSize(1200, 800);
-        CHECK(browser.getNumDisplayedPresets() == kNumFullPresets);
+        CHECK(browser.getNumDisplayedPresets() == countFactoryPresetsInCategory(""));
     }
 
     // ── Fast category switching (Piano/Organ/Drums/Bass/Pads) ────────
@@ -64,7 +68,7 @@ int main()
         CHECK(browser.getNumDisplayedPresets() == countFactoryPresetsInCategory("synth pad"));
 
         browser.setCategoryFilter("");
-        CHECK(browser.getNumDisplayedPresets() == kNumFullPresets);
+        CHECK(browser.getNumDisplayedPresets() == countFactoryPresetsInCategory(""));
     }
 
     // ── Keyboard navigation auditions presets ────────────────────────
@@ -99,6 +103,20 @@ int main()
         CHECK(browser.getSelectedRow() == browser.getNumDisplayedPresets() - 1);
     }
 
+    // ── After a search, Down starts at the first hit ─────────────────
+    {
+        PresetBrowser browser;
+        browser.setSize(1200, 800);
+        std::vector<int> loads;
+        browser.onPresetSelected = [&loads](int idx) { loads.push_back(idx); };
+        browser.setVisible(true);
+        for (int i = 0; i < 3; ++i) browser.handleKey(juce::KeyPress(juce::KeyPress::downKey));
+        browser.setCategoryFilter("organ");
+        browser.handleKey(juce::KeyPress(juce::KeyPress::downKey));
+        CHECK(browser.getSelectedRow() == 0);
+        CHECK(loads.size() == 4 && categoryMatches(kFullPresets[loads.back()].category, "organ"));
+    }
+
     // ── Enter loads and closes; Escape closes ────────────────────────
     {
         PresetBrowser browser;
@@ -131,7 +149,7 @@ int main()
 
         // Left wraps back to all
         CHECK(browser.handleKey(juce::KeyPress(juce::KeyPress::leftKey)));
-        CHECK(browser.getNumDisplayedPresets() == kNumFullPresets);
+        CHECK(browser.getNumDisplayedPresets() == countFactoryPresetsInCategory(""));
 
         // Left from "all" wraps to the last combo item (Custom: no factory presets)
         CHECK(browser.handleKey(juce::KeyPress(juce::KeyPress::leftKey)));
@@ -147,10 +165,10 @@ int main()
 
         // Find the 3rd piano-group preset in the factory library
         int target = -1;
-        int seen = 0;
+        std::set<int> seen;
         for (int i = 0; i < kNumFullPresets; ++i)
         {
-            if (categoryMatches(kFullPresets[i].category, "piano") && seen++ == 2)
+            if (categoryMatches(kFullPresets[i].category, "piano") && seen.insert(firstPresetLike(i)).second && seen.size() == 3)
             {
                 target = i;
                 break;

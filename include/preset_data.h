@@ -188,6 +188,12 @@ struct PresetData {
 class SynthEngineWrapper;
 void applyPresetToEngine(const PresetData& preset, SynthEngineWrapper& engine);
 
+// Many factory presets have a name of their own but load exactly what an
+// earlier one loads. This is the index of the first preset that loads the same
+// as this one: the index itself when there is none before it, -1 when there is
+// no such preset. Nothing is left out of the library: every id still loads.
+int firstPresetLike(int index);
+
 // Sample-layer setup for a factory preset: creates the sample player if the
 // preset mixes samples in, loads its manifest (or legacy single sample), or
 // clears it for pure synth presets. Call after applyPresetToEngine().

@@ -892,7 +892,10 @@ void PresetBrowser::rebuildFilter()
     }
     else
     {
+        // Of presets that sound the same, the first that fits the search and
+        // the category stands for all of them. So every name can be found.
         filteredFactoryPresetIndices_.clear();
+        std::vector<bool> shown(static_cast<size_t>(kNumFullPresets), false);
         for (int i = 0; i < kNumFullPresets; ++i) {
             const auto& preset = kFullPresets[i];
             bool matchesSearch = currentSearch_.isEmpty() ||
@@ -901,6 +904,9 @@ void PresetBrowser::rebuildFilter()
             bool matchesCategory = categoryMatchesFilter(juce::String(preset.category), currentCategory_);
             if (matchesSearch && matchesCategory)
             {
+                const auto sound = static_cast<size_t>(firstPresetLike(i));
+                if (shown[sound]) continue;
+                shown[sound] = true;
                 filteredFactoryPresetIndices_.push_back(i);
                 juce::DynamicObject::Ptr obj = new juce::DynamicObject();
                 obj->setProperty("isUser", false);
@@ -912,6 +918,8 @@ void PresetBrowser::rebuildFilter()
         }
     }
 
+    // The row that was selected holds another preset now.
+    presetList_.deselectAllRows();
     presetList_.updateContent();
     presetList_.repaint();
 }
@@ -1006,7 +1014,8 @@ void PresetBrowser::paintListBoxItem(int rowNumber, juce::Graphics& g, int width
     int index = obj->getProperty("index");
 
     bool isLoaded = !isUser && index >= 0 && index < (int)filteredFactoryPresetIndices_.size()
-                    && filteredFactoryPresetIndices_[index] == currentFactoryIndex_;
+                    && currentFactoryIndex_ >= 0
+                    && firstPresetLike(filteredFactoryPresetIndices_[index]) == firstPresetLike(currentFactoryIndex_);
 
     auto b = juce::Rectangle<int>(0, 0, width, height);
 
@@ -1080,9 +1089,9 @@ void PresetBrowser::listBoxItemClicked(int row, const juce::MouseEvent& e)
 {
     juce::ignoreUnused(e);
     if (row < 0) return;
-    // A row that was selected already (the first hit after a search, say) sends
-    // no selection change. Loading hides the browser, so if it still shows,
-    // nothing was loaded yet.
+    // A row that was selected already (the loaded preset when the browser
+    // opens, say) sends no selection change. Loading hides the browser, so if
+    // it still shows, nothing was loaded yet.
     if (isVisible())
         selectedRowsChanged(row);
     closeBrowser();
@@ -1189,7 +1198,7 @@ void PresetBrowser::setVisible(bool shouldBeVisible)
         {
             for (int row = 0; row < (int)filteredFactoryPresetIndices_.size(); ++row)
             {
-                if (filteredFactoryPresetIndices_[row] == currentFactoryIndex_)
+                if (firstPresetLike(filteredFactoryPresetIndices_[row]) == firstPresetLike(currentFactoryIndex_))
                 {
                     suppressSelectionCallback_ = true;
                     presetList_.selectRow(row);
@@ -3894,8 +3903,12 @@ void OpenSynthEditor::toggleMute()
 
 void OpenSynthEditor::stepPreset(int by)
 {
-    if (kNumFullPresets > 0)
-        loadPresetByIndex((currentPresetIndex_ + by + kNumFullPresets) % kNumFullPresets);
+    if (kNumFullPresets <= 0) return;
+    int index = currentPresetIndex_;
+    // Past the ones that would sound like one before them.
+    do index = (index + by + kNumFullPresets) % kNumFullPresets;
+    while (firstPresetLike(index) != index && index != currentPresetIndex_);
+    loadPresetByIndex(index);
 }
 
 void OpenSynthEditor::shiftOctave(int by)
