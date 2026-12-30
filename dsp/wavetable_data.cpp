@@ -362,7 +362,6 @@ struct WavetableEntry {
 };
 
 static WavetableEntry gWavetables[kNumWavetables];
-static bool gInitialized = false;
 
 static Wavetable* createWavetable(const char* name) {
     Wavetable* wt = new Wavetable();
@@ -400,9 +399,7 @@ static void generateVelocityLayers(int idx, const float* amplitudes, int numHarm
     generateAdditive(gWavetables[idx].hard->samples, kWavetableSize, hardAmps, numHarmonics);
 }
 
-static void ensureWavetablesInitialized() {
-    if (gInitialized) return;
-    
+static void generateWavetables() {
     generateVelocityLayers(0, kPianoAmps, 16, "Piano");
     generateVelocityLayers(1, kGuitarAmps, 16, "Guitar");
     generateVelocityLayers(2, kChoirAmps, 16, "Choir");
@@ -496,7 +493,13 @@ static void ensureWavetablesInitialized() {
         }
     }
 
-    gInitialized = true;
+}
+
+// Once, and safely when two engines are made on different threads.
+// SynthEngine's constructor asks first, so it is never left to the audio thread.
+static void ensureWavetablesInitialized() {
+    static const bool ready = (generateWavetables(), true);
+    (void)ready;
 }
 
 const Wavetable* getBuiltinWavetable(int type) {

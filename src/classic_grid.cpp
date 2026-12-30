@@ -1,6 +1,7 @@
 #include "classic_grid.h"
 #include "../classic220/synth_engine_wrapper.h"
 #include "../classic220/synth_engine.h"
+#include "../classic220/wavetable_bank.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -99,6 +100,12 @@ struct ClassicGrid::State {
 
 ClassicGrid::ClassicGrid() : s_(std::make_unique<State>()) { s_->events.ensureSize(2048); }
 ClassicGrid::~ClassicGrid() = default;
+
+void ClassicGrid::warmUp()
+{
+    static const bool ready = classic::getBuiltinWavetable(0) != nullptr;
+    juce::ignoreUnused(ready);
+}
 
 void ClassicGrid::reset()
 {

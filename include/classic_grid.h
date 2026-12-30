@@ -23,6 +23,10 @@ public:
     ClassicGrid();
     ~ClassicGrid();
 
+    // Makes the engine's wavetables. It would do that itself, but at the first
+    // block, and it does not expect two threads. Not on the audio thread.
+    static void warmUp();
+
     // Call when the engine is replaced.
     void reset();
 

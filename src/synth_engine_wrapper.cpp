@@ -170,7 +170,8 @@ void SynthEngineWrapper::render(juce::AudioBuffer<float>& output, const juce::Mi
             renderSpan(position, at);
             position = at;
         }
-        handleMidi(meta.getMessage());
+        if (meta.numBytes <= 3) // no use for system exclusive, and copying it takes memory
+            handleMidi(meta.getMessage());
     }
     renderSpan(position, numSamples);
 }

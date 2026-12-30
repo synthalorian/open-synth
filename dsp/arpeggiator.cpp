@@ -7,8 +7,8 @@
 namespace opensynth {
 
 Arpeggiator::Arpeggiator() {
-    heldNotes_.reserve(32);
-    heldVelocities_.reserve(32);
+    heldNotes_.reserve(128); // every key: noteOn() runs on the audio thread
+    heldVelocities_.reserve(128);
     initPresetPatterns();
 }
 
@@ -34,18 +34,10 @@ void Arpeggiator::noteOn(int midiNote, float velocity) {
             return;
         }
     }
-    heldNotes_.push_back(midiNote);
-    heldVelocities_.insert(heldVelocities_.begin() + (heldNotes_.size() - 1), velocity);
-    std::vector<std::pair<int, float>> pairs;
-    for (size_t i = 0; i < heldNotes_.size(); i++) {
-        pairs.push_back({heldNotes_[i], heldVelocities_[i]});
-    }
-    std::sort(pairs.begin(), pairs.end(),
-        [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (size_t i = 0; i < pairs.size(); i++) {
-        heldNotes_[i] = pairs[i].first;
-        heldVelocities_[i] = pairs[i].second;
-    }
+    // Kept sorted by pitch.
+    const auto at = std::lower_bound(heldNotes_.begin(), heldNotes_.end(), midiNote) - heldNotes_.begin();
+    heldNotes_.insert(heldNotes_.begin() + at, midiNote);
+    heldVelocities_.insert(heldVelocities_.begin() + at, velocity);
     if (hold_) heldNotesLocked_ = true;
 }
 

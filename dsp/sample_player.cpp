@@ -633,6 +633,12 @@ void SamplePlayer::allSoundOff() {
 
 void SamplePlayer::prepare(double sampleRate) {
     sampleRate_ = sampleRate;
+    // What the engine asks for at most: growing them later would take memory
+    // on the audio thread.
+    if (scratchL_.size() < 2048) {
+        scratchL_.resize(2048);
+        scratchR_.resize(2048);
+    }
     preloadAsync();
 }
 

@@ -60,6 +60,7 @@
 #include "fx_grain_delay.h"
 #include "fx_spectral_freeze.h"
 #include "sample_player.h"
+#include "wavetable_bank.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -75,6 +76,7 @@ namespace opensynth {
 SynthEngine::SynthEngine(double sampleRate, uint32_t blockSize)
     : sampleRate_(sampleRate), blockSize_(blockSize), drumKit_(sampleRate) {
     allocator_.setSampleRate(sampleRate_);
+    getBuiltinWavetable(0); // makes the tables here instead of at the first block
     // Initialize parts: part 0 = MIDI ch 1, parts 1-15 = off by default
     for (int i = 0; i < MAX_PARTS; ++i) {
         parts_[i].midiChannel = (i == 0) ? 0 : -1;

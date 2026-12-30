@@ -115,6 +115,7 @@ OpenSynthProcessor::~OpenSynthProcessor()
 
 void OpenSynthProcessor::rebuildClassicEngine()
 {
+    ClassicGrid::warmUp();
     auto fresh = std::make_unique<ClassicWrapper>();
     if (preparedSampleRate_ > 0.0)
         fresh->prepare(preparedSampleRate_, ClassicGrid::kBlock);
