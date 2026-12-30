@@ -63,6 +63,8 @@ public:
         juce::String sample;  // "factory:<id>", "file:<path>" or empty
     };
     PatchInfo getPatchInfo() const;
+    // The sound as it is now has been stored as a user preset.
+    void patchSavedAs(const juce::String& name);
     // True once a preset was loaded or a saved state was restored. The window
     // only loads a start-up preset while this is false.
     bool hasPatch() const { return hasPatch_; }

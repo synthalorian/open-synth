@@ -172,15 +172,22 @@ std::vector<UserPreset> UserPresetManager::getUserPresets() const
     return presets;
 }
 
-void UserPresetManager::writePresetsToDisk(const std::vector<UserPreset>& presets) const
+// Returns whether they are on the disk.
+bool UserPresetManager::writePresetsToDisk(const std::vector<UserPreset>& presets) const
 {
     juce::Array<juce::var> array;
     for (const auto& p : presets)
         array.add(p.toJSON());
 
     auto file = getPresetsFile();
+    // A file that cannot be read any more is kept: writing would otherwise
+    // replace every preset in it with the few that are known now.
+    if (file.existsAsFile() && file.getSize() > 0 && !juce::JSON::parse(file).isArray())
+        if (!file.moveFileTo(presetsDirectory_.getNonexistentChildFile("user_presets damaged", ".json")))
+            return false;
+
     auto jsonString = juce::JSON::toString(juce::var(array), true);
-    file.replaceWithText(jsonString);
+    return file.replaceWithText(jsonString);
 }
 
 bool UserPresetManager::hasPreset(const juce::String& name) const
@@ -236,8 +243,7 @@ bool UserPresetManager::savePreset(const juce::String& name, const juce::String&
     if (!replaced)
         presets.push_back(preset);
 
-    writePresetsToDisk(presets);
-    return true;
+    return writePresetsToDisk(presets);
 }
 
 bool UserPresetManager::loadPreset(const UserPreset& preset, juce::AudioProcessorValueTreeState& apvts)
@@ -297,8 +303,7 @@ int UserPresetManager::importPresetsFromFile(const juce::File& file)
             presets.push_back(p);
     }
 
-    writePresetsToDisk(presets);
-    return (int)incoming.size();
+    return writePresetsToDisk(presets) ? (int)incoming.size() : -1;
 }
 
 bool UserPresetManager::deletePreset(const juce::String& name)
@@ -311,8 +316,7 @@ bool UserPresetManager::deletePreset(const juce::String& name)
         return false;
 
     presets.erase(it, presets.end());
-    writePresetsToDisk(presets);
-    return true;
+    return writePresetsToDisk(presets);
 }
 
 } // namespace opensynth

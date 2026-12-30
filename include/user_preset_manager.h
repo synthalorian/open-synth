@@ -73,7 +73,7 @@ public:
 private:
     juce::File presetsDirectory_;
     juce::File getPresetsFile() const;
-    void writePresetsToDisk(const std::vector<UserPreset>& presets) const;
+    bool writePresetsToDisk(const std::vector<UserPreset>& presets) const;
 };
 
 } // namespace opensynth

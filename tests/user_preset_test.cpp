@@ -121,6 +121,27 @@ int main()
         CHECK(mgr.getUserPresets().size() == 4);
     }
 
+    // ── Presets that cannot be read or written are not lost silently ──
+    {
+        auto own = dir.getChildFile("own");
+        UserPresetManager mgr(own);
+        CHECK(mgr.savePreset("One", "Custom", {}, apvts) && mgr.savePreset("Two", "Custom", {}, apvts));
+        const auto file = own.getChildFile("user_presets.json");
+        const auto cut = file.loadFileAsString().dropLastCharacters(20); // as after a crash
+        CHECK(file.replaceWithText(cut));
+        CHECK(mgr.savePreset("Three", "Custom", {}, apvts));
+        CHECK(mgr.getUserPresets().size() == 1);
+        bool kept = false;
+        for (const auto& f : own.findChildFiles(juce::File::findFiles, false))
+            kept = kept || f.loadFileAsString() == cut;
+        CHECK(kept);
+
+        // A folder where the file should be: nothing can be written there.
+        CHECK(file.deleteFile() && file.createDirectory() && file.getChildFile("x").create());
+        CHECK(!mgr.savePreset("Four", "Custom", {}, apvts));
+        CHECK(!mgr.deletePreset("Four"));
+    }
+
     dir.deleteRecursively();
     if (g_failures == 0) std::printf("user_preset_test: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

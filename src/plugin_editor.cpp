@@ -2280,7 +2280,8 @@ void OpenSynthEditor::storePreset(const juce::String& name)
 {
     if (userPresetManager_.savePreset(name, "Custom", {}, processor_.getParameters()))
     {
-        titleLabel_.setText(name, juce::dontSendNotification);
+        processor_.patchSavedAs(name);
+        showCurrentPatch();
         presetBrowser_.refreshUserPresets();
         showUndoFeedback("Preset Saved");
     }
@@ -2315,6 +2316,10 @@ void OpenSynthEditor::paint(juce::Graphics& g)
 
     // Animated grid lines with subtle pulse
     float alpha = 0.08f + 0.04f * std::sin(juce::Time::getMillisecondCounter() / 2000.0f);
+    else
+    {
+        showUndoFeedback("Preset not saved: disk full, or no access to the presets folder");
+    }
     g.setColour(SynthColors::neonPurple().withAlpha(alpha));
     for (int x = 0; x < getWidth(); x += 40)
         g.drawVerticalLine(x, 0, getHeight());

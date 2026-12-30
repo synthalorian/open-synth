@@ -1301,6 +1301,15 @@ void OpenSynthProcessor::saveUserPreset(const juce::String& name, const juce::St
     xml->setAttribute("engine", engineModeName(getEngineMode()));
     xml->writeTo(file);
 }
+void OpenSynthProcessor::patchSavedAs(const juce::String& name)
+{
+    patch_.kind = PatchInfo::Kind::User;
+    patch_.id = {};
+    patch_.name = name;
+    hasPatch_ = true;
+    markProjectChanged();
+}
+
 
 std::vector<juce::String> OpenSynthProcessor::getUserPresetNames() const
 {
