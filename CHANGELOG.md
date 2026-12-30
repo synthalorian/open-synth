@@ -10,16 +10,25 @@ All notable changes to Open Synth are documented here.
 - **A rhythm section**: 42 rhythms in nine styles, each with variations A and B and two fills, on 18 drum kits, with its own tempo and level and an automatic fill every 2 to 16 bars. It follows the host while the host plays and runs on its own otherwise. While it runs, the arpeggiator uses its tempo. Changing sounds does not interrupt it.
 - **A full computer keyboard map.** Two rows play C3 to E5 with all black keys, with octave and velocity keys; the arpeggiator, rhythm, fill, recording, presets, split, dual and mute each have a key. Press `?` for the map.
 - New automatable parameters at the end of the list, so existing parameter indices do not change: `perfUpperLevel`, `perfLowerLevel`, `perfLowerOctave`, `rhythmOn`, `rhythmPattern`, `rhythmVariation`, `rhythmKit`, `rhythmLevel`, `rhythmTempo` and `rhythmFillEvery`.
-- `two_sounds_test`, `recording_test` and `rhythm_test`.
+- `two_sounds_test`, `recording_test`, `rhythm_test`, `audio_thread_test`, `stuck_notes_test` and `preset_repeats_test`.
 
 ### Changed
 - Computer keyboard: favorites moved from 1 to 8 to F1 to F8, the preset browser from P to Shift+P, mute from M to Shift+M, and the arpeggiator from Space to A. The old keys were in the way of notes.
+- The preset browser shows presets that load exactly the same once: 2,904 of the 5,600. Every preset is still there: a search finds it by its own name, and projects, favorites and setlists load it as before.
+- The sustain pedal also holds the samples of a preset. It used to hold only its oscillators.
 
 ### Fixed
 - The computer keyboard plays as soon as the app opens, works with Caps Lock on, and no longer leaves a note hanging when the window loses the keyboard or closes. Clicking a menu or button no longer takes the arrow keys away.
 - The on-screen piano shows every held key, not only the last one.
 - Messages such as "Preset Saved" and "Undo" are visible. They were drawn behind the panels.
 - The help texts of buttons are shown when the mouse rests on them.
+- The Ping Pong arpeggiator patterns no longer crash the app or the host when one key is held on one octave.
+- Notes that never ended: a key held while the arpeggiator is switched on, a key of the piano on the screen while the window closes, a key held while Sound 2 is chosen, swapped or removed, and the lower half of a split or dual after "all notes off". Keys and pedal changes that arrive while a sound is being exchanged are played instead of lost.
+- The app passes the sustain pedal, the mod wheel, pressure and "all notes off" of a MIDI keyboard on. It used to keep them to itself. "Reset all controllers" also releases the pedal.
+- The current engine no longer takes memory or waits for another thread while it plays. The wavetables are made when the plugin is prepared, not at its first note.
+- A preset that cannot be written to the disk is no longer reported as saved, and a damaged presets file is set aside instead of overwritten.
+- After "Save Preset" the project remembers the new name.
+- Setlist slots load user presets too.
 - The drum kit plays every tom, the open high conga and the shaker, uses the level each kit sets per drum, and closes an open hi-hat without a click.
 
 ## [2.4.0] — 2026-12-26

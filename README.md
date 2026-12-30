@@ -12,57 +12,35 @@ A free, open-source software synthesizer built with JUCE and C++20. Inspired by 
 
 Open Synth is a **standalone app plus VST3, CLAP and (on macOS) AU synthesizer plugin** designed for musicians who want to plug in and play. It combines a modern C++ DSP engine with a clean JUCE-based UI, delivering everything from classic analog-style leads to evolving wavetable pads — without forcing you through nested menus.
 
-Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for pro audio performance: sub-10ms latency, 16-part multitimbrality, and a full MFX (multi-effects) chain.
+Originally prototyped in Flutter/Dart, the engine was rebuilt in native C++ for pro audio performance: low latency, two complete sounds at once, and a full MFX (multi-effects) chain.
 
 ## Features
 
 ### Sound Engine
-- **Dual oscillators** per part — sine, saw, square, triangle, pulse, noise, wavetable
-- **Wavetable synthesis** with 100+ built-in tables and morphing
-- **Physical modeling** mode for acoustic-style realism (body resonance, key click, sympathetic strings)
-- **Unison voices** with detune and stereo spread
-- **FM synthesis** on both oscillators
-- **Sub-oscillator** with multiple octave modes
+- **Two oscillators** with 24 waveforms each: sine, saw, square, triangle, noise, pulse with adjustable width, twelve wavetables (piano, choir, strings, organ, bell and others) and six physical models (plucked strings and mallets)
+- **Sample layer** — mix sampled pianos, drums, bass and guitars with the oscillators, or load a file of your own
+- **Instrument realism** — body resonance, key click and sympathetic strings
+- **The 2.2.0 engine**, frozen, for presets and projects that were made with it
 
 ### Filter & Envelopes
-- **Multi-mode filter**: lowpass, highpass, bandpass, notch, comb
-- **3 envelopes**: amp (with delay/hold), filter (with key tracking), pitch
-- **Per-stage curve shaping** (linear, exponential, logarithmic)
+- **Low-pass filter** with resonance, drive and an envelope of its own
+- **Amp and filter envelopes** (attack, decay, sustain, release)
 
 ### Modulation
 - **LFO** with seven waveforms, routable to pitch, filter or volume
-- **Pitch bend**, mod wheel, aftertouch, polyphonic aftertouch
-- **Arpeggiator** with 20 patterns, octave range, swing, gate, and hold
+- **Pitch bend**, mod wheel, sustain pedal, aftertouch and polyphonic aftertouch
+- **Arpeggiator** with 20 patterns, one to four octaves, swing and gate
 
-### Effects (MFX Chain)
-4-slot series effects engine with 22 processor types:
-
-| Legacy (Slot 0) | MFX Expansion (Slots 1-3) |
-|-----------------|---------------------------|
-| Chorus | Equalizer |
-| Delay | Limiter |
-| Reverb | Rotary |
-| Phaser | Tremolo |
-| Flanger | Auto-Wah |
-| Compressor | Bitcrusher |
-| Drive | Ring Modulator |
-| | Pitch Shifter |
-| | Multitap Delay |
-| | Ping-Pong Delay |
-| | Spring Reverb |
-| | Gated Reverb |
-| | Amp Simulator |
-| | Stereo Widener |
-| | Vocoder |
+### Effects
+Three effect slots per sound, each with 65 effects to choose from: chorus, phaser and other modulation, delays, reverbs, drive and amp
+simulation, equalizers and filters, dynamics, pitch, lo-fi and more. [docs/MFX_TESTS.md](docs/MFX_TESTS.md) describes how they are tested.
 
 ### Performance & Workflow
-- **16-part multitimbral** — full MIDI channel separation
-- **Voice allocation**: polyphonic, monophonic, legato, unison modes
 - **Split and Dual** — two complete sounds at once, each with its own effects and level
 - **Rhythm section** — 42 rhythms with variations and fills on 18 drum kits, synced to the host
+- **Preset browser** — 5,600 factory presets by category and name; presets that sound the same are shown once
 - **User preset manager** — save/load with categories
 - **Setlist mode** — chain presets for live performance
-- **MIDI learn** on all parameters
 - **Recording** to WAV and MIDI files
 - **Computer keyboard** — play and control it without a mouse; press `?` for the map
 - **CPU load meter** and oscilloscope
@@ -207,12 +185,12 @@ The standalone binary, VST3, and CLAP plugins will be in `build/OpenSynth_artefa
 
 ### Tests
 ```bash
+ctest --test-dir build --output-on-failure   # everything that needs no samples
 cd build
 ./sample_load_test ../samples          # all library WAVs decode (83/83)
 ./sample_player_block_test ../samples  # block processing, pitch bend, ADSR
 ./sample_static_test ../samples/manifests/splendid-grand-piano.json  # manifest load + clean audio
 ./fx_tests                             # 1,021 FX engine unit tests
-./preset_browser_test                  # instrument browser UI logic (headless)
 cd .. && ./build/preset_render_gate     # every factory preset: silence/NaN/clip/level vs baseline
 ```
 `preset_render_gate` runs from the repo root; see [docs/PRESET_RENDER_GATE.md](docs/PRESET_RENDER_GATE.md) for the render protocol and
@@ -255,9 +233,8 @@ This is the same configuration the `windows-x86_64` CI job builds on every push.
 
 - [x] Core synth engine (dual osc, filter, envelopes)
 - [x] Wavetable + physical modeling
-- [x] Full MFX chain (22 FX types)
+- [x] Full MFX chain (65 FX types)
 - [x] Arpeggiator + drum kit + rhythm patterns
-- [x] 16-part multitimbrality
 - [x] User presets + setlist mode
 - [x] App state persistence + MIDI input
 - [x] Preset library — 5,600 presets across 20+ categories
