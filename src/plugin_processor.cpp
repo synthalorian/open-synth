@@ -628,6 +628,7 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             if (const auto position = playHead->getPosition())
                 if (position->getIsPlaying() && position->getPpqPosition().hasValue())
                     hostClock_ = {true, *position->getPpqPosition(), position->getBpm().orFallback(120.0)};
+        hostTempo_.store(hostClock_.playing ? static_cast<float>(hostClock_.bpm) : 0.0f, std::memory_order_relaxed);
         // One tempo: the arpeggiator follows the rhythm while it runs.
         tempo_ = !rhythm_.isRunning() ? 0.0f
                : hostClock_.playing ? juce::jlimit(20.0f, 300.0f, static_cast<float>(hostClock_.bpm)) : params_->rhythmTempo->load();
@@ -644,7 +645,6 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     if (getEngineMode() == EngineMode::Classic220)
     {
-        hostTempo_.store(hostClock_.playing ? static_cast<float>(hostClock_.bpm) : 0.0f, std::memory_order_relaxed);
         // 2.2.0 behaviour: same parameter order as that release, no pulse
         // width, effect values passed as they are, no sample layer.
         const juce::SpinLock::ScopedTryLockType lock(classicLock_);
@@ -1262,6 +1262,15 @@ bool OpenSynthProcessor::applyUserPreset(const UserPreset& preset)
     return true;
 }
 
+void OpenSynthProcessor::patchSavedAs(const juce::String& name)
+{
+    patch_.kind = PatchInfo::Kind::User;
+    patch_.id = {};
+    patch_.name = name;
+    hasPatch_ = true;
+    markProjectChanged();
+}
+
 bool OpenSynthProcessor::loadSampleFile(const juce::File& file)
 {
     if (synth_.getEngine() == nullptr)
@@ -1301,15 +1310,6 @@ void OpenSynthProcessor::saveUserPreset(const juce::String& name, const juce::St
     xml->setAttribute("engine", engineModeName(getEngineMode()));
     xml->writeTo(file);
 }
-void OpenSynthProcessor::patchSavedAs(const juce::String& name)
-{
-    patch_.kind = PatchInfo::Kind::User;
-    patch_.id = {};
-    patch_.name = name;
-    hasPatch_ = true;
-    markProjectChanged();
-}
-
 
 std::vector<juce::String> OpenSynthProcessor::getUserPresetNames() const
 {

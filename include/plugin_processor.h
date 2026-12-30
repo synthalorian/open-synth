@@ -205,13 +205,13 @@ private:
     TakeRecorder recorder_;
     RhythmMachine rhythm_;
     RhythmMachine::Host hostClock_; // of this block
+    std::atomic<float> hostTempo_{0.0f}; // 0 while it does not play
     bool addRhythm(juce::AudioBuffer<float>& buffer);
 
     juce::UndoManager undoManager_;
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;
 
-    std::atomic<float> hostTempo_{0.0f}; // 0 while it does not play
     // Effects are built on the message thread and swapped in, because building
     // one allocates. Host automation arrives on the audio thread: the timer
     // picks that up.
