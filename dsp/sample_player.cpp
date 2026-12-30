@@ -26,6 +26,7 @@ void SampleVoice::noteOn(int note, float vel, const SampleZone* z, double sr) {
 }
 
 void SampleVoice::noteOff() {
+    sustained = false;
     if (active && envState != IDLE) {
         envState = RELEASE;
     }
@@ -42,6 +43,7 @@ void SampleVoice::reset() {
     loopStartPos = 0.0;
     aaStateL = 0.0f;
     aaStateR = 0.0f;
+    sustained = false;
     rrStreamIndex = -1;
 }
 
@@ -567,12 +569,38 @@ void SamplePlayer::noteOn(int midiNote, float velocity) {
 }
 
 void SamplePlayer::noteOff(int midiNote) {
+    if (pedalDown_) {
+        for (auto& voice : voices_) {
+            if (voice.active && voice.midiNote == midiNote && voice.envState != SampleVoice::RELEASE) {
+                voice.sustained = true;
+            }
+        }
+        return;
+    }
     for (auto& voice : voices_) {
         if (voice.active && voice.midiNote == midiNote) {
             voice.noteOff();
         }
     }
+    playReleaseSample(midiNote);
+}
 
+void SamplePlayer::setSustainPedal(bool down) {
+    pedalDown_ = down;
+    if (down) return;
+    std::array<bool, 128> ended{};
+    for (auto& voice : voices_) {
+        if (voice.active && voice.sustained) {
+            voice.noteOff();
+            if (voice.midiNote >= 0 && voice.midiNote < 128) ended[static_cast<size_t>(voice.midiNote)] = true;
+        }
+    }
+    for (int note = 0; note < 128; ++note) {
+        if (ended[static_cast<size_t>(note)]) playReleaseSample(note);
+    }
+}
+
+void SamplePlayer::playReleaseSample(int midiNote) {
     // Trigger release sample if one exists for this note
     const SampleZone* relZone = findReleaseZone(midiNote);
     if (relZone) {

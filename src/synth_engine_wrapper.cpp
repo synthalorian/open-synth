@@ -62,17 +62,14 @@ void SynthEngineWrapper::handleMidi(const juce::MidiMessage& midiMsg)
     {
         engine_->allSoundOff(midiMsg.getChannel() - 1);
     }
-    else if (midiMsg.isAllNotesOff() || midiMsg.isResetAllControllers())
+    else if (midiMsg.isAllNotesOff())
     {
         engine_->allNotesOff();
     }
-    else if (midiMsg.isSustainPedalOn())
+    else if (midiMsg.isResetAllControllers())
     {
-        engine_->allocator().sustain(true);
-    }
-    else if (midiMsg.isSustainPedalOff())
-    {
-        engine_->allocator().sustain(false);
+        engine_->allNotesOff();
+        engine_->resetControllers();
     }
     else if (midiMsg.isPitchWheel())
     {
@@ -99,7 +96,7 @@ void SynthEngineWrapper::handleMidi(const juce::MidiMessage& midiMsg)
         if (cc == 1)       // Modulation wheel
             engine_->setModWheel(value);
         else if (cc == 64) // Sustain pedal
-            engine_->allocator().sustain(value >= 0.5f);
+            engine_->setSustainPedal(value >= 0.5f);
         else if (cc == 74 && engine_->mpeController().enabled() && engine_->mpeController().isMemberChannel(channel)) {
             // MPE per-note slide (CC74)
             for (int v = 0; v < VoiceAllocator::MAX_VOICES; ++v) {

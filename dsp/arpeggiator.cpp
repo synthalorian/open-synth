@@ -228,7 +228,7 @@ int Arpeggiator::noteFromBuiltinPattern() const {
     case PING_PONG: {
         // Like up_down but with octave ping-pong
         int total = numNotes * octaveRange_;
-        int pos = currentStep_ % (total * 2 - 2);
+        int pos = currentStep_ % std::max(1, total * 2 - 2); // one key on one octave: 0
         if (pos < total) {
             int noteIdx = pos % numNotes;
             int oct = pos / numNotes;
@@ -244,7 +244,7 @@ int Arpeggiator::noteFromBuiltinPattern() const {
     case PING_PONG_REV: {
         // Reverse ping-pong
         int total = numNotes * octaveRange_;
-        int pos = currentStep_ % (total * 2 - 2);
+        int pos = currentStep_ % std::max(1, total * 2 - 2); // one key on one octave: 0
         if (pos < total) {
             int noteIdx = numNotes - 1 - (pos % numNotes);
             int oct = pos / numNotes;

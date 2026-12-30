@@ -23,6 +23,7 @@ public:
     void noteOff(int midiNote, int partIndex = -1, int mpeChannel = -1);
     void allNotesOff(int partIndex = -1);
     void sustain(bool on);
+    bool sustaining() const { return sustain_; }
     int activeVoiceCount() const;
     Voice* voice(int index) { return &voices_[static_cast<size_t>(index)]; }
     const Voice* voice(int index) const { return &voices_[static_cast<size_t>(index)]; }

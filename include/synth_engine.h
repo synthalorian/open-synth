@@ -58,6 +58,11 @@ public:
     // Instantly kills all voices (synth + sample) — MIDI CC 120 semantics.
     void allSoundOff(int channel = -1);
 
+    // The pedal, for the voices and the samples.
+    void setSustainPedal(bool down);
+    // Pedal up, wheels and pressure at rest.
+    void resetControllers();
+
     // Arpeggiator (global, operates on current active part)
     Arpeggiator& arpeggiator() { return arpeggiator_; }
     void setArpEnabled(bool e) { arpeggiator_.setEnabled(e); }
@@ -310,7 +315,10 @@ private:
 public:
     // Sample player accessor
     SamplePlayer* getSamplePlayer() const { return samplePlayer_.get(); }
-    void setSamplePlayer(std::unique_ptr<SamplePlayer> sp) { samplePlayer_ = std::move(sp); }
+    void setSamplePlayer(std::unique_ptr<SamplePlayer> sp) {
+        samplePlayer_ = std::move(sp);
+        if (samplePlayer_) samplePlayer_->setSustainPedal(allocator_.sustaining());
+    }
     std::unique_ptr<SamplePlayer> takeSamplePlayer() { return std::move(samplePlayer_); }
 
     // Sample rate accessor

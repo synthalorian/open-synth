@@ -364,9 +364,9 @@ void OpenSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     preparedSampleRate_ = sampleRate;
     preparedBlockSize_ = samplesPerBlock;
     rhythm_.prepare(sampleRate);
-    firstMidi_.ensureSize(2048);
+    for (auto* events : {&firstMidi_, &secondMidi_, &lateMidi_, &lateScratch_})
+        events->ensureSize(8192);
     firstGain_ = secondGain_ = -1.0f;
-    secondMidi_.ensureSize(2048);
     secondBuffer_.setSize(2, std::max(1, samplesPerBlock));
     if (second_ != nullptr)
     {
@@ -508,26 +508,41 @@ void OpenSynthProcessor::pushCommonParameters(Wrapper& w)
     w.setMpeBendRange(*p.mpeBendRange);
 }
 
+// Events of a block that is over: they are due at once.
+void OpenSynthProcessor::moveToStart(juce::MidiBuffer& events)
+{
+    lateScratch_.clear();
+    for (const auto event : events)
+        lateScratch_.addEvent(event.data, event.numBytes, 0);
+    events.swapWith(lateScratch_);
+}
+
 // Splits the block's events into firstMidi_ and secondMidi_. A key that is let
-// go is let go where it was pressed, whatever was changed in between.
-void OpenSynthProcessor::routeMidi(const juce::MidiBuffer& midi)
+// go is let go where it was pressed, whatever was changed in between. Keys that
+// are pressed while there is one sound are noted down for the same reason.
+void OpenSynthProcessor::routeMidi(const juce::MidiBuffer& midi, bool two)
 {
     enum : juce::uint8 { First = 1, Second = 2 };
     const auto& p = *params_;
-    const bool layer = *p.perfLayerEnabled > 0.5f, split = *p.perfSplitEnabled > 0.5f;
+    const bool layer = two && *p.perfLayerEnabled > 0.5f, split = two && *p.perfSplitEnabled > 0.5f;
     const int splitPoint = static_cast<int>(*p.perfSplitPoint);
     const int transpose = static_cast<int>(*p.perfTranspose);
     const int shift = transpose + 12 * static_cast<int>(*p.perfLowerOctave);
 
     firstMidi_.clear();
-    secondMidi_.clear();
+    if (two && secondMidiLate_)
+        moveToStart(secondMidi_);
+    else
+        secondMidi_.clear();
+    secondMidiLate_ = false;
     for (const auto event : midi)
     {
+        if (event.numBytes > 3) continue; // system exclusive: no use for it here
         const auto message = event.getMessage();
         if (!message.isNoteOnOrOff())
         {
             firstMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
-            secondMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
+            if (two) secondMidi_.addEvent(event.data, event.numBytes, event.samplePosition);
             if (message.isAllNotesOff() || message.isAllSoundOff())
                 routes_ = {};
             continue;
@@ -552,7 +567,7 @@ void OpenSynthProcessor::routeMidi(const juce::MidiBuffer& midi)
         {
             auto shifted = message;
             shifted.setNoteNumber(held.note);
-            secondMidi_.addEvent(shifted, event.samplePosition);
+            if (two) secondMidi_.addEvent(shifted, event.samplePosition);
         }
         if (message.isNoteOff())
             held = {};
@@ -637,9 +652,18 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     // With a second sound loaded, each key goes to the sounds it belongs to.
     const juce::SpinLock::ScopedTryLockType secondLock(secondLock_);
     OpenSynthProcessor* const second = secondLock.isLocked() ? second_.get() : nullptr;
-    if (second != nullptr)
-        routeMidi(midiMessages);
-    const juce::MidiBuffer& firstMidi = second != nullptr ? firstMidi_ : midiMessages;
+    if (!isSecond_)
+    {
+        // Being replaced right now, it misses this block but not its keys.
+        const bool two = second != nullptr || hasSecond_.load(std::memory_order_acquire);
+        routeMidi(midiMessages, two);
+        secondMidiLate_ = two && second == nullptr;
+    }
+    const juce::MidiBuffer& midiNow = isSecond_ ? midiMessages : firstMidi_;
+    const bool late = !lateMidi_.isEmpty();
+    if (late) lateMidi_.addEvents(midiNow, 0, -1, 0);
+    const juce::MidiBuffer& firstMidi = late ? lateMidi_ : midiNow;
+    bool played = false;
     int voices = 0;
     float cpu = 0.0f;
 
@@ -652,6 +676,7 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         {
             classicGrid_.render(*classic_, buffer, firstMidi, params_->changed(),
                                 [this] { pushCommonParameters(*classic_); });
+            played = true;
             voices = classic_->getActiveVoiceCount();
             cpu = classic_->getCpuLoad();
         }
@@ -667,7 +692,11 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         {
             if (modernNeedsNotesOff_.exchange(false, std::memory_order_acq_rel))
                 if (auto* engine = synth_.getEngine())
+                {
+                    // It has not heard the pedal and wheels since.
                     engine->allNotesOff();
+                    engine->resetControllers();
+                }
 
             synth_.setOsc1PulseWidth(*params_->osc1PulseWidth);
             synth_.setOsc2PulseWidth(*params_->osc2PulseWidth);
@@ -688,6 +717,7 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             }
 
             synth_.render(buffer, firstMidi);
+            played = true;
             voices = synth_.getActiveVoiceCount();
             cpu = synth_.getCpuLoad();
         }
@@ -695,6 +725,14 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         {
             buffer.clear(); // the sample set is being swapped: one silent block
         }
+    }
+
+    if (played)
+        lateMidi_.clear();
+    else
+    {
+        if (!late) lateMidi_.addEvents(midiNow, 0, -1, 0);
+        moveToStart(lateMidi_);
     }
 
     // Output limiter. It belongs to one sound: the second has its own, so both

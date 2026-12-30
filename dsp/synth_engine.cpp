@@ -154,10 +154,12 @@ void SynthEngine::noteOff(int midiNote, int channel) {
     }
 
     arpeggiator_.noteOff(midiNote);
-    if (arpeggiator_.enabled()) return;
 
     // Release exactly what noteOn routed (immune to mid-hold setting changes)
     auto& rn = routedNotes_[midiNote];
+    // The arpeggiator ends its own notes. A key that was down before it was
+    // switched on still has a note of its own.
+    if (arpeggiator_.enabled() && (rn.note < 0 || rn.partMask == 0)) return;
     int note = rn.note;
     uint32_t mask = rn.partMask;
     if (note < 0 || mask == 0) {
@@ -258,6 +260,9 @@ void SynthEngine::allNotesOff(int channel) {
     int partIdx = channelToPart(channel);
     arpeggiator_.allNotesOff();
     allocator_.allNotesOff(partIdx);
+    // Split and dual play their second half on part 1, unless that has a
+    // channel of its own.
+    if (partIdx == 0 && parts_[1].midiChannel <= 0) allocator_.allNotesOff(1);
     // Sample voices must also enter release — otherwise sample-based presets
     // hang in sustain on MIDI CC 123.
     if (samplePlayer_) {
@@ -269,9 +274,24 @@ void SynthEngine::allSoundOff(int channel) {
     int partIdx = channelToPart(channel);
     arpeggiator_.allNotesOff();
     allocator_.allNotesOff(partIdx);
+    // Split and dual play their second half on part 1, unless that has a
+    // channel of its own.
+    if (partIdx == 0 && parts_[1].midiChannel <= 0) allocator_.allNotesOff(1);
     if (samplePlayer_) {
         samplePlayer_->allSoundOff();
     }
+}
+
+void SynthEngine::setSustainPedal(bool down) {
+    allocator_.sustain(down);
+    if (samplePlayer_) samplePlayer_->setSustainPedal(down);
+}
+
+void SynthEngine::resetControllers() {
+    setSustainPedal(false);
+    setPitchBend(8192);
+    setModWheel(0.0f);
+    setAftertouch(0.0f);
 }
 
 // ── Process ───────────────────────────────────────────────────────────────────

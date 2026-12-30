@@ -23,6 +23,7 @@ struct ClassicGrid::State {
     // The arpeggiator plays the steps of a whole grid at its start
     classic::Arpeggiator idleArp;  // stands in while the engine renders
     std::bitset<128> held;         // keys the arpeggiator has
+    std::bitset<128> direct;       // keys pressed while it was off
     int arpAhead = 0;              // samples its clock is ahead of the audio
 
     struct Envelopes { classic::Envelope filter, pitch; };
@@ -35,6 +36,19 @@ struct ClassicGrid::State {
         if (m.isNoteOn()) held.set((size_t) m.getNoteNumber());
         else if (m.isNoteOff()) held.reset((size_t) m.getNoteNumber());
         else if (m.isAllSoundOff() || m.isAllNotesOff() || m.isResetAllControllers()) held.reset();
+    }
+
+    // The ping-pong patterns of 2.2.0 divide by zero with one key on one
+    // octave. Up plays the same single note. Returns the pattern to put back,
+    // or -1.
+    int avoidDivisionByZero(classic::Arpeggiator& arp) const
+    {
+        const int pattern = arp.pattern();
+        if ((pattern != classic::Arpeggiator::PING_PONG && pattern != classic::Arpeggiator::PING_PONG_REV)
+            || arp.octaveRange() != 1 || held.count() != 1)
+            return -1;
+        arp.setPattern(classic::Arpeggiator::UP);
+        return pattern;
     }
 
     // One call into the engine. Continues the segment unless newSegment is set.
@@ -61,9 +75,11 @@ struct ClassicGrid::State {
             }
         }
 
+        const int pattern = parkArp ? -1 : avoidDivisionByZero(engine.arpeggiator());
         if (parkArp) std::swap(engine.arpeggiator(), idleArp);
         wrapper.render(piece, events);
         if (parkArp) std::swap(engine.arpeggiator(), idleArp);
+        if (pattern >= 0) engine.arpeggiator().setPattern(pattern);
         events.clear();
 
         for (int v = 0; v < kVoices; ++v)
@@ -90,6 +106,7 @@ void ClassicGrid::reset()
     s_->newSegment = true;
     s_->counted.reset();
     s_->held.reset();
+    s_->direct.reset();
     s_->arpAhead = 0;
     s_->events.clear();
 }
@@ -157,7 +174,9 @@ void ClassicGrid::render(classic::SynthEngineWrapper& wrapper, juce::AudioBuffer
             else if (s.newSegment)
             {
                 const int steps = s.held.any() ? std::max(0, left - s.arpAhead) : 0;
+                const int pattern = s.avoidDivisionByZero(arp);
                 arp.process((uint32_t) steps, engine.getSampleRate(), engine.allocator());
+                if (pattern >= 0) arp.setPattern(pattern);
                 s.arpAhead += steps;
             }
             renderPiece(from, n, arpOn);
@@ -173,8 +192,23 @@ void ClassicGrid::render(classic::SynthEngineWrapper& wrapper, juce::AudioBuffer
         const int at = juce::jlimit(position, numSamples - 1, event.samplePosition);
         renderSpan(position, at);
         position = at;
+        const auto message = event.getMessage();
+        s.trackKeys(message);
+        auto& arp = engine.arpeggiator();
+        if (message.isNoteOn())
+            s.direct.set((size_t) message.getNoteNumber(), !arp.enabled());
+        else if (message.isNoteOff() && arp.enabled() && s.direct.test((size_t) message.getNoteNumber()))
+        {
+            // 2.2.0 forgets a key that was down when the arpeggiator was
+            // switched on, and its note never ends.
+            s.direct.reset((size_t) message.getNoteNumber());
+            arp.setEnabled(false);
+            engine.noteOff(message.getNoteNumber(), message.getChannel() - 1);
+            arp.setEnabled(true);
+            s.newSegment = true;
+            continue;
+        }
         s.events.addEvent(event.data, event.numBytes, 0);
-        s.trackKeys(event.getMessage());
     }
     renderSpan(position, numSamples);
 }

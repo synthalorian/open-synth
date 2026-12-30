@@ -191,13 +191,17 @@ private:
     std::atomic<bool> hasSecond_{false};
     juce::AudioBuffer<float> secondBuffer_;
     juce::MidiBuffer firstMidi_, secondMidi_;
+    // Keys of blocks that a swap has made silent: they are played with the next.
+    juce::MidiBuffer lateMidi_, lateScratch_;
+    bool secondMidiLate_ = false;
+    void moveToStart(juce::MidiBuffer& events);
     struct Route { juce::uint8 sounds = 0, note = 0; };
     std::array<std::array<Route, 128>, 16> routes_{}; // where each held key went; audio thread only
     float firstGain_ = -1.0f, secondGain_ = -1.0f; // of the last block, below 0: none yet
     std::unique_ptr<OpenSynthProcessor> makeSecondSound();
     void publishSecondSound(std::unique_ptr<OpenSynthProcessor> sound);
     void setSecondSound(const juce::String& text);
-    void routeMidi(const juce::MidiBuffer& midi);
+    void routeMidi(const juce::MidiBuffer& midi, bool two);
     std::unique_ptr<juce::XmlElement> soundToXml();
     void soundFromXml(juce::XmlElement& xml);
     void keepPerformance(juce::XmlElement& sound) const;

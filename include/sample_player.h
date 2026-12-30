@@ -97,6 +97,9 @@ struct SampleVoice {
     uint32_t voiceAge = 0;
     uint32_t startFrame = 0;
 
+    // The key is up and the pedal holds the note.
+    bool sustained = false;
+
     // Round-robin stream index override (-1 = use zone default streams)
     int rrStreamIndex = -1;
 
@@ -134,6 +137,8 @@ public:
     // MIDI
     void noteOn(int midiNote, float velocity);
     void noteOff(int midiNote);
+    // While the pedal is down, keys that go up keep sounding.
+    void setSustainPedal(bool down);
     void allNotesOff();
     // Instantly silences all voices — MIDI CC 120 "All Sound Off" semantics.
     void allSoundOff();
@@ -221,6 +226,7 @@ private:
 
     // Global pitch bend (semitones)
     float pitchBend_ = 0.0f;
+    bool pedalDown_ = false;
 
     // Async preload state
     mutable std::mutex preloadMutex_;
@@ -238,6 +244,7 @@ private:
     const SampleZone* findZone(int midiNote, float velocity) const;
     const SampleZone* findReleaseZone(int midiNote) const;
     SampleVoice* findFreeVoice();
+    void playReleaseSample(int midiNote);
 };
 
 } // namespace opensynth
