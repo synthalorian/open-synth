@@ -12,7 +12,7 @@ namespace opensynth {
 class TakeRecorder
 {
 public:
-    TakeRecorder() = default;
+    TakeRecorder();
     ~TakeRecorder();
 
     struct Take
@@ -44,9 +44,11 @@ private:
     juce::CriticalSection control_; // start and stop
     juce::SpinLock lock_;           // the audio thread only tries it
     juce::TimeSliceThread thread_{"Open Synth recorder"};
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer_;
+    class Writer;
+    std::unique_ptr<Writer> writer_;
     std::vector<Event> events_;
     size_t numEvents_ = 0;
+    juce::int64 eventsEnd_ = -1; // when the last room was gone, or -1
     juce::File audioFile_;
     double sampleRate_ = 48000.0, bpm_ = 120.0;
     std::atomic<juce::int64> samples_{0};

@@ -644,6 +644,7 @@ void OpenSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     if (getEngineMode() == EngineMode::Classic220)
     {
+        hostTempo_.store(hostClock_.playing ? static_cast<float>(hostClock_.bpm) : 0.0f, std::memory_order_relaxed);
         // 2.2.0 behaviour: same parameter order as that release, no pulse
         // width, effect values passed as they are, no sample layer.
         const juce::SpinLock::ScopedTryLockType lock(classicLock_);
@@ -830,7 +831,9 @@ bool OpenSynthProcessor::addRhythm(juce::AudioBuffer<float>& buffer)
 
 bool OpenSynthProcessor::startRecording(const juce::File& folder)
 {
-    return recorder_.start(folder, preparedSampleRate_, rhythm_.isRunning() ? *params_->rhythmTempo : *params_->arpTempo);
+    const float host = hostTempo_.load(std::memory_order_relaxed);
+    return recorder_.start(folder, preparedSampleRate_,
+                           host > 0.0f ? host : rhythm_.isRunning() ? params_->rhythmTempo->load() : params_->arpTempo->load());
 }
 
 void OpenSynthProcessor::handleMidiCC(int ccNumber, float value)

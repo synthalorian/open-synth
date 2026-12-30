@@ -209,6 +209,7 @@ private:
     juce::AudioProcessorValueTreeState apvts_;
     SynthEngineWrapper synth_;
 
+    std::atomic<float> hostTempo_{0.0f}; // 0 while it does not play
     // Effects are built on the message thread and swapped in, because building
     // one allocates. Host automation arrives on the audio thread: the timer
     // picks that up.

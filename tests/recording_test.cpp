@@ -9,6 +9,10 @@
 #include <cstdio>
 #include <thread>
 #include <vector>
+#if JUCE_LINUX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using namespace opensynth;
 
@@ -115,6 +119,151 @@ int main()
         TakeRecorder recorder;
         CHECK(!recorder.start(blocked, 48000.0, 120.0) && !recorder.isRecording());
         CHECK(recorder.stop().audio == juce::File());
+    }
+
+    // ── The disk is full ───────────────────────────────────────────────
+    // A limit on the size of a file does the same to the writer.
+   #if JUCE_LINUX
+    {
+        std::signal(SIGXFSZ, SIG_IGN);
+        rlimit before{}, small{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &before) == 0);
+        small = before;
+        small.rlim_cur = 200000;
+        TakeRecorder recorder;
+        CHECK(recorder.start(folder.getChildFile("full"), 48000.0, 120.0));
+        CHECK(setrlimit(RLIMIT_FSIZE, &small) == 0);
+        juce::AudioBuffer<float> buffer(2, 480);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 480; ++i) for (int ch = 0; ch < 2; ++ch) buffer.setSample(ch, i, 0.25f);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.5f), 3);
+        for (int i = 0; i < 300; ++i)
+        {
+            recorder.addMidi(midi);
+            recorder.process(buffer);
+            midi.clear();
+            juce::Thread::sleep(1);
+        }
+        const auto take = recorder.stop();
+        CHECK(setrlimit(RLIMIT_FSIZE, &before) == 0);
+        CHECK(!take.complete);
+        const auto audio = readWav(take.audio); // what fits can be used
+        std::printf("full disk: %d of 144000 samples can be read\n", audio.getNumSamples());
+        CHECK(audio.getNumSamples() > 20000 && audio.getNumSamples() < 144000);
+        CHECK(audio.getNumSamples() == 0 || std::abs(audio.getSample(1, 20000) - 0.25f) < 0.001f);
+        CHECK(take.midi.existsAsFile());
+    }
+   #endif
+
+    // ── The folder goes away under a take ──────────────────────────────
+   #if ! JUCE_WINDOWS // which does not let go of an open file
+    {
+        const auto gone = folder.getChildFile("gone");
+        TakeRecorder recorder;
+        CHECK(recorder.start(gone, 48000.0, 120.0));
+        juce::AudioBuffer<float> buffer(2, 480);
+        buffer.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.5f), 3);
+        recorder.addMidi(midi);
+        recorder.process(buffer);
+        CHECK(gone.deleteRecursively());
+        const auto take = recorder.stop();
+        CHECK(!take.complete);
+        CHECK(take.midi == juce::File()); // no file, no name
+        CHECK(!recorder.isRecording() && recorder.start(gone, 48000.0, 120.0)); // and on it goes
+        CHECK(recorder.stop().complete);
+    }
+   #endif
+
+    // ── More events than there is room for ─────────────────────────────
+    // Controllers give way to notes, and no note lasts to the end of the take
+    // because its end was lost.
+    {
+        TakeRecorder recorder;
+        CHECK(recorder.start(folder.getChildFile("events"), 48000.0, 120.0));
+        juce::AudioBuffer<float> buffer(2, 48);
+        buffer.clear();
+        const int blocks = 3000;
+        for (int i = 0; i < blocks; ++i)
+        {
+            juce::MidiBuffer midi;
+            if (i % 100 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.5f), 0);
+            for (int k = 0; k < 100; ++k) midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, k), 1);
+            if (i % 100 == 50) midi.addEvent(juce::MidiMessage::noteOff(1, 60), 2);
+            recorder.addMidi(midi);
+            recorder.process(buffer);
+            if (i % 10 == 0) juce::Thread::sleep(1);
+        }
+        const auto take = recorder.stop();
+        CHECK(!take.complete);
+        juce::MidiFile midi;
+        auto stream = take.midi.createInputStream();
+        CHECK(stream != nullptr && midi.readFrom(*stream, true) && midi.getNumTracks() == 1);
+        midi.convertTimestampTicksToSeconds();
+        int notes = 0;
+        double longest = 0.0;
+        if (midi.getNumTracks() == 1)
+            for (auto* e : *midi.getTrack(0))
+                if (e->message.isNoteOn() && e->noteOffObject != nullptr)
+                {
+                    ++notes;
+                    longest = std::max(longest, e->noteOffObject->message.getTimeStamp() - e->message.getTimeStamp());
+                }
+        std::printf("%d of 30 notes among 300000 controllers, the longest %.3f s\n", notes, longest);
+        CHECK(notes == 30 && std::abs(longest - 0.05) < 0.002);
+    }
+
+    // ── The MIDI file has the tempo that was heard ─────────────────────
+    {
+        struct Host : juce::AudioPlayHead
+        {
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo info;
+                info.setIsPlaying(true);
+                info.setPpqPosition(0.0);
+                info.setBpm(93.0);
+                return info;
+            }
+        } host;
+        OpenSynthProcessor proc;
+        proc.setPlayHead(&host);
+        proc.setPlayConfigDetails(0, 2, 48000.0, 480);
+        proc.prepareToPlay(48000.0, 480);
+        juce::AudioBuffer<float> buffer(2, 480);
+        juce::MidiBuffer midi;
+        proc.processBlock(buffer, midi);
+        CHECK(proc.startRecording(folder.getChildFile("tempo")));
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.5f), 0);
+        proc.processBlock(buffer, midi);
+        const auto take = proc.stopRecording();
+        proc.setPlayHead(nullptr);
+        juce::MidiFile file;
+        auto stream = take.midi.createInputStream();
+        CHECK(stream != nullptr && file.readFrom(*stream));
+        juce::MidiMessageSequence tempos;
+        file.findAllTempoEvents(tempos);
+        CHECK(tempos.getNumEvents() == 1
+              && std::abs(60.0 / tempos.getEventPointer(0)->message.getTempoSecondsPerQuarterNote() - 93.0) < 0.01);
+    }
+
+    // ── A plugin that is removed while it records keeps the take ───────
+    {
+        const auto removed = folder.getChildFile("removed");
+        {
+            OpenSynthProcessor proc;
+            proc.setPlayConfigDetails(0, 2, 48000.0, 480);
+            proc.prepareToPlay(48000.0, 480);
+            CHECK(proc.startRecording(removed));
+            juce::AudioBuffer<float> buffer(2, 480);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.5f), 0);
+            for (int i = 0; i < 100; ++i) { buffer.clear(); proc.processBlock(buffer, midi); midi.clear(); }
+        }
+        const auto files = removed.findChildFiles(juce::File::findFiles, false, "*.wav");
+        CHECK(files.size() == 1 && readWav(files[0]).getNumSamples() == 48000);
+        CHECK(removed.getNumberOfChildFiles(juce::File::findFiles, "*.mid") == 1);
     }
 
     // ── Starting and stopping while audio runs ─────────────────────────
