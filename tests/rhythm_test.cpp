@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace opensynth;
@@ -140,6 +141,80 @@ int main()
         CHECK(peak(again, 0, 400) > 0.02f);
         run(h, s, 1000, {500}); // the host stops
         CHECK(!h.isRunning());
+    }
+
+    // ── With the host: the same at every buffer size ───────────────────
+    // At a tempo whose steps fall between samples, through a jump and a
+    // change of tempo, with fills.
+    for (const double bpm : {127.3, 61.7, 180.0})
+        for (int i = 0; i < (int)rhythms.size(); i += 5)
+        {
+            Settings s;
+            s.on = true; s.rhythm = i; s.kit = i % kNumDrumKits; s.autoFill = 2; s.level = 0.6f;
+            const auto play = [&](const std::vector<int>& blocks) {
+                RhythmMachine m;
+                auto out = run(m, s, 200000, blocks, {true, 0.0, bpm});
+                for (const auto& more : {run(m, s, 100000, blocks, {true, 5.25, bpm}), run(m, s, 100000, blocks, {true, 9.0, bpm * 1.1})})
+                    out.insert(out.end(), more.begin(), more.end());
+                return out;
+            };
+            CHECK(play({512}) == play({1, 64, 441, 2048, 37}));
+        }
+
+    // ── A tempo ramp of the host is followed without a lost or double hit
+    {
+        const auto found = std::find_if(rhythms.begin(), rhythms.end(), [](const Rhythm& r) { return std::string(r.name) == "House"; });
+        Settings s;
+        s.on = true; s.rhythm = (int)(found - rhythms.begin());
+        RhythmMachine m;
+        RhythmMachine::Host host{true, 0.0, 100.0};
+        std::vector<float> left(480), right(480);
+        int lastBeat = 0;
+        bool inOrder = true;
+        while (host.beat < 32.0)
+        {
+            m.process(left.data(), right.data(), 480, s, host);
+            const int beat = (int)std::floor(host.beat + 480 * host.bpm / 60.0 / 48000.0 - 1.0e-6) % 4;
+            inOrder = inOrder && m.currentBeat() == beat && (beat == lastBeat || beat == (lastBeat + 1) % 4);
+            lastBeat = beat;
+            host.beat += 480 * host.bpm / 60.0 / 48000.0;
+            host.bpm += 0.1;
+        }
+        CHECK(inOrder);
+    }
+
+    // ── Another sample rate while it runs on its own ───────────────────
+    for (const auto& [from, to] : {std::pair{48000.0, 96000.0}, std::pair{96000.0, 44100.0}})
+    {
+        Settings s;
+        s.on = true; s.tempo = 120.0f; // a hit at least twice a second
+        RhythmMachine m;
+        m.prepare(from);
+        run(m, s, (int)from * 20 + 1000, {512});
+        m.prepare(to);
+        const auto after = run(m, s, (int)to * 2, {512});
+        CHECK(firstSound(after) < (size_t)(to / 2)); // no pause
+        CHECK(peak(after) < 1.0f);                   // and not everything at once
+        CHECK(m.isRunning());
+    }
+
+    // ── From the middle of a bar with the variation that is chosen ─────
+    for (int i = 0; i < (int)rhythms.size(); ++i)
+    {
+        const auto& r = rhythms[(size_t)i];
+        const auto rest = [&r](const Rhythm::Part& part) { // the first bar from beat two on
+            std::set<std::tuple<int, int, float>> hits;
+            for (const auto& hit : part.hits)
+                if (hit.step >= r.stepsPerBeat && hit.step < r.stepsPerBar()) hits.insert({hit.step, hit.note, hit.velocity});
+            return hits;
+        };
+        const auto play = [&](int variation) {
+            Settings s;
+            s.on = true; s.rhythm = i; s.variation = variation;
+            RhythmMachine m;
+            return run(m, s, (r.beats - 1) * 24000 - 100, {500}, {true, 1.0, 120.0});
+        };
+        CHECK((play(0) == play(1)) == (rest(r.a) == rest(r.b)));
     }
 
     // ── Fills ──────────────────────────────────────────────────────────

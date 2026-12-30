@@ -240,6 +240,9 @@ RhythmMachine::RhythmMachine()
 
 void RhythmMachine::prepare(double sampleRate)
 {
+    // The position is counted in samples of the old rate: go on from here.
+    base_ = position_;
+    samples_ = 0;
     sampleRate_ = sampleRate;
     kit_ = std::make_unique<DrumKit>(sampleRate);
     scratchLeft_.assign(256, 0.0f);
@@ -377,6 +380,7 @@ bool RhythmMachine::process(float* left, float* right, int numSamples, const Set
             origin_ = 0.0; // bars are counted from the start of the song
             wasHostPlaying_ = true;
             rhythm_ = settings.rhythm;
+            variation_ = settings.variation; // from here, not only from the next bar
             goTo(host.beat);
         }
         wasHostPlaying_ = follows;
